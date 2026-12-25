@@ -314,3 +314,13 @@ export function getPacketMaps() {
   if (!cachedMaps) cachedMaps = buildPacketMaps();
   return cachedMaps;
 }
+
+/**
+ * Dispose the shared packet PBR textures (call on app/world dispose).
+ */
+export function disposePacketMaps() {
+  if (cachedMaps) {
+    cachedMaps.dispose();
+    cachedMaps = null;
+  }
+}

@@ -14,10 +14,13 @@ export function parseDebug() {
   const demo = demoRaw !== null
     ? (demoRaw === '' ? 40 : (Number.isFinite(Number(demoRaw)) ? Math.max(0, Math.min(200, Math.floor(Number(demoRaw)))) : 40))
     : null;
+  const tierRaw = (q.get('tier') || '').toLowerCase();
+  const tier = tierRaw === 'low' ? 'low' : (tierRaw === 'medium' || tierRaw === 'med' ? 'med' : (tierRaw === 'high' ? 'high' : null));
   return {
     debug: q.has('debug'),
     seed,
     demo,
+    tier,
     dateKey: date && DATE_RE.test(date) ? date : null,
     module: q.get('module'),
   };

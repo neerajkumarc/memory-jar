@@ -1,4 +1,3 @@
-import RAPIER from '@dimforge/rapier3d-compat';
 
 /**
  * Physics dimensions matched tightly to the wide-mouth Mason jar (1 unit = 10 cm):
@@ -133,6 +132,8 @@ function buildJarColliders(rapier, world) {
 
 /** Initialize Rapier WASM physics world with fixed 1/60s accumulator. */
 export async function createPhysicsWorld() {
+  // Lazy dynamic import: keeps the ~5 MB Rapier WASM out of the initial bundle.
+  const RAPIER = (await import('@dimforge/rapier3d-compat')).default;
   await RAPIER.init();
 
   /** @type {import('@dimforge/rapier3d-compat').World | null} */

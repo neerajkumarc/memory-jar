@@ -44,6 +44,8 @@ let unlocked = false;
 let muted = readMutedPref();
 /** @type {Map<string, HTMLAudioElement>} */
 const cache = new Map();
+// Reusable cloned SFX nodes (one per sound) to cap <audio> allocations.
+const sfxPool = new Map();
 /** @type {HTMLAudioElement | null} */
 let ambientAudio = null;
 const chosenTrack = AMBIENT_TRACKS[Math.floor(Math.random() * AMBIENT_TRACKS.length)];
@@ -125,7 +127,13 @@ export function play(name, volume) {
       base.preload = 'auto';
       cache.set(name, base);
     }
-    const audio = base.paused ? base : /** @type {HTMLAudioElement} */ (base.cloneNode(true));
+    // Pool/cap the cloned SFX nodes: reuse a single clone per sound instead of
+    // allocating a new <audio> on every play().
+    let audio = sfxPool.get(name);
+    if (!audio) {
+      audio = /** @type {HTMLAudioElement} */ (base.cloneNode(true));
+      sfxPool.set(name, audio);
+    }
     audio.currentTime = 0;
     audio.volume = Math.max(0, Math.min(1, volume ?? DEFAULT_VOLUME[name] ?? 0.45));
     const p = audio.play();

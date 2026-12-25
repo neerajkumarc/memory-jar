@@ -121,9 +121,16 @@ function createDustMotes(scene) {
     uTime.value += dt;
   }
 
+  function setQuality(level) {
+    const n = level === 'low' ? 16 : (level === 'med' ? 32 : count);
+    geo.setDrawRange(0, n);
+    mat.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, level === 'low' ? 1.0 : (level === 'med' ? 1.5 : 2.0));
+  }
+
   return {
     points,
     update,
+    setQuality,
     dispose() {
       points.removeFromParent();
       geo.dispose();
@@ -179,7 +186,7 @@ const IDLE_PAPER_TRANSFORM = Object.freeze({
  * Main animation, interaction, ambient-life & sequence director.
  */
 export function createAnimationSystem(ctx) {
-  const { scene, camera, bus, jar, notes, journal, environment, lighting, root, canvas, flags, onShadowDirty } = ctx;
+  const { scene, camera, bus, jar, notes, journal, environment, lighting, root, canvas, flags, onShadowDirty, qualityPref = 'auto', onQualityPref } = ctx;
   const sound = createSound();
   const dust = createDustMotes(scene);
 
@@ -376,6 +383,8 @@ export function createAnimationSystem(ctx) {
 
   const hud = createHud({
     root,
+    qualityPref,
+    onQualityPref,
     onPick: () => { void handlePick(); },
     onWrite: () => { void handleOpenEditor(); },
     onMute: (m) => {

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { JAR_PHYSICS } from './physics.js';
-import { getPacketMaps } from './physics/packetTextures.js';
+import { getPacketMaps, disposePacketMaps } from './physics/packetTextures.js';
 
 export const MAX_VISIBLE = 120;
 const DROP_TIMEOUT_SEC = 3.2;
@@ -48,7 +48,7 @@ function createFoldedSquareGeometry() {
   const ht = t * 0.5;
   const hd = d * 0.5;
 
-  const geo = new THREE.BoxGeometry(w, t, d, 10, 4, 10);
+  const geo = new THREE.BoxGeometry(w, t, d, 4, 1, 4);
   const pos = geo.attributes.position;
   const uv = geo.attributes.uv;
 
@@ -293,6 +293,14 @@ export function createNotes({ physics, scene, loadingManager }) {
   }
 
   function flushInstances() {
+    let maxSlot = -1;
+    for (let i = MAX_VISIBLE - 1; i >= 0; i--) {
+      if (slotOwners[i] !== null) {
+        maxSlot = i;
+        break;
+      }
+    }
+    instancedMesh.count = maxSlot + 1;
     instancedMesh.instanceMatrix.needsUpdate = true;
     if (instancedMesh.instanceColor) instancedMesh.instanceColor.needsUpdate = true;
   }
@@ -747,6 +755,7 @@ export function createNotes({ physics, scene, loadingManager }) {
       geometry.dispose();
       paperMaterial.dispose();
       activeMaterial.dispose();
+      disposePacketMaps();
     },
   };
 }

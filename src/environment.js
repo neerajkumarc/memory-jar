@@ -1,6 +1,23 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+/** Merge positioned/rotated BufferGeometries sharing one material into a single draw call. */
+function mergeStaticGeos(geos) {
+  const normalized = geos.map((g) => {
+    const out = g.index ? g.toNonIndexed() : g.clone();
+    // Keep only position/normal/uv so mixed indexed/non-indexed/RoundedBoxGeometries merge cleanly
+    for (const key of Object.keys(out.attributes)) {
+      if (key !== 'position' && key !== 'normal' && key !== 'uv') out.deleteAttribute(key);
+    }
+    g.dispose();
+    return out;
+  });
+  const merged = mergeGeometries(normalized, false);
+  for (const g of normalized) g.dispose();
+  return merged;
+}
 
 /** Deterministic Mulberry32 PRNG */
 function mulberry32(seed) {
@@ -583,17 +600,18 @@ function createYellowPencilProp(shadowTex) {
     roughness: 0.28,
     metalness: 0.90,
   });
-  const ferrule = new THREE.Mesh(ferruleGeo, ferruleMat);
-  ferrule.castShadow = true;
-  pencil.add(ferrule);
-
+  const ferruleParts = [ferruleGeo];
   const ringGeo = new THREE.TorusGeometry(r * 1.045, 0.004, 8, 20);
   ringGeo.rotateY(Math.PI / 2);
   for (const rx of [0.018, 0.055, 0.092]) {
-    const ring = new THREE.Mesh(ringGeo, ferruleMat);
-    ring.position.set(bodyLen / 2 + rx, 0, 0);
-    pencil.add(ring);
+    const rg = ringGeo.clone();
+    rg.translate(bodyLen / 2 + rx, 0, 0);
+    ferruleParts.push(rg);
   }
+  ringGeo.dispose();
+  const ferrule = new THREE.Mesh(mergeStaticGeos(ferruleParts), ferruleMat);
+  ferrule.castShadow = true;
+  pencil.add(ferrule);
 
   // Muted pink eraser
   const eLen = 0.095;
@@ -712,13 +730,14 @@ export function createEnvironment(scene, renderer, loadingManager) {
   apron.receiveShadow = true;
   group.add(apron);
 
-  // Recessed drawer face panel on right front
+  // Recessed drawer face panel on right front (merged into 1 draw call)
   const seamMat = new THREE.MeshStandardMaterial({ color: 0x5c4632, roughness: 0.9 });
-  const drawerLeftSeam = new THREE.Mesh(new THREE.BoxGeometry(0.022, 1.85, 0.03), seamMat);
-  drawerLeftSeam.position.set(0.38, -deskT - 0.92, apronZ + 0.09);
-  const drawerTopSeam = new THREE.Mesh(new THREE.BoxGeometry(deskW, 0.024, 0.03), seamMat);
-  drawerTopSeam.position.set(0, -deskT - 0.015, apronZ + 0.09);
-  group.add(drawerLeftSeam, drawerTopSeam);
+  const leftSeamGeo = new THREE.BoxGeometry(0.022, 1.85, 0.03);
+  leftSeamGeo.translate(0.38, -deskT - 0.92, apronZ + 0.09);
+  const topSeamGeo = new THREE.BoxGeometry(deskW, 0.024, 0.03);
+  topSeamGeo.translate(0, -deskT - 0.015, apronZ + 0.09);
+  const drawerSeams = new THREE.Mesh(mergeStaticGeos([leftSeamGeo, topSeamGeo]), seamMat);
+  group.add(drawerSeams);
 
   // Small matte-black drawer knob/handle peeking at lower right
   const knobGeo = new RoundedBoxGeometry(0.11, 0.16, 0.09, 2, 0.02);
@@ -757,59 +776,46 @@ export function createEnvironment(scene, renderer, loadingManager) {
   const winSillY = 0.28;
   const winTopY = 5.4;
 
-  // Lower white window sill ledge running behind jar & plant
-  const sillLedge = new THREE.Mesh(
-    new RoundedBoxGeometry(winRightX - winLeftX + 0.8, 0.34, 0.82, 2, 0.02),
-    whiteFrameMat,
-  );
-  sillLedge.name = 'windowInnerSill';
-  sillLedge.position.set((winRightX + winLeftX) / 2, 0.15, wallZ + 0.15);
-  sillLedge.receiveShadow = true;
-  group.add(sillLedge);
-
-  // Vertical white window jamb & recessed dark charcoal gasket strip (matches Image 2!)
+  // White window frame pieces merged into 1 draw call (sill + jamb + sash + casements + mullion)
   const jambH = winTopY - winSillY + 0.8;
   const jambCenterY = (winTopY + winSillY) / 2;
-  const rightJamb = new THREE.Mesh(new THREE.BoxGeometry(0.46, jambH, 0.62), whiteFrameMat);
-  rightJamb.position.set(winRightX + 0.23, jambCenterY, wallZ - 0.12);
-  rightJamb.receiveShadow = true;
-  group.add(rightJamb);
+
+  const sillGeo = new RoundedBoxGeometry(winRightX - winLeftX + 0.8, 0.34, 0.82, 2, 0.02);
+  sillGeo.translate((winRightX + winLeftX) / 2, 0.15, wallZ + 0.15);
+  const rightJambGeo = new THREE.BoxGeometry(0.46, jambH, 0.62);
+  rightJambGeo.translate(winRightX + 0.23, jambCenterY, wallZ - 0.12);
+  const rightSashGeo = new THREE.BoxGeometry(0.18, jambH, 0.24);
+  rightSashGeo.translate(winRightX - 0.10, jambCenterY, wallZ - 0.32);
+  const botCaseGeo = new THREE.BoxGeometry(winRightX - winLeftX, 0.24, 0.28);
+  botCaseGeo.translate((winRightX + winLeftX) / 2, winSillY + 0.10, wallZ - 0.30);
+  const topCaseGeo = new THREE.BoxGeometry(winRightX - winLeftX + 1.0, 0.55, 0.62);
+  topCaseGeo.translate((winRightX + winLeftX) / 2, winTopY + 0.15, wallZ - 0.12);
+  const farLeftMullionGeo = new THREE.BoxGeometry(0.22, jambH, 0.24);
+  farLeftMullionGeo.translate(-2.95, jambCenterY, wallZ - 0.32);
+
+  const windowFrame = new THREE.Mesh(
+    mergeStaticGeos([sillGeo, rightJambGeo, rightSashGeo, botCaseGeo, topCaseGeo, farLeftMullionGeo]),
+    whiteFrameMat,
+  );
+  windowFrame.name = 'windowFrameMerged';
+  windowFrame.receiveShadow = true;
+  group.add(windowFrame);
 
   const blackGasket = new THREE.Mesh(new THREE.BoxGeometry(0.085, jambH, 0.16), gasketMat);
   blackGasket.position.set(winRightX + 0.03, jambCenterY, wallZ - 0.30);
   group.add(blackGasket);
 
-  const rightSash = new THREE.Mesh(new THREE.BoxGeometry(0.18, jambH, 0.24), whiteFrameMat);
-  rightSash.position.set(winRightX - 0.10, jambCenterY, wallZ - 0.32);
-  group.add(rightSash);
-
-  // Bottom horizontal casement bar + subtle vertical mullion far left for landscape depth
-  const botCasement = new THREE.Mesh(new THREE.BoxGeometry(winRightX - winLeftX, 0.24, 0.28), whiteFrameMat);
-  botCasement.position.set((winRightX + winLeftX) / 2, winSillY + 0.10, wallZ - 0.30);
-  group.add(botCasement);
-
-  const topCasement = new THREE.Mesh(new THREE.BoxGeometry(winRightX - winLeftX + 1.0, 0.55, 0.62), whiteFrameMat);
-  topCasement.position.set((winRightX + winLeftX) / 2, winTopY + 0.15, wallZ - 0.12);
-  group.add(topCasement);
-
-  const farLeftMullion = new THREE.Mesh(new THREE.BoxGeometry(0.22, jambH, 0.24), whiteFrameMat);
-  farLeftMullion.position.set(-2.95, jambCenterY, wallZ - 0.32);
-  group.add(farLeftMullion);
-
-  // Right sunlit cream plaster wall column & deep right return wall (catches lantern lattice!)
+  // Right sunlit cream plaster wall column & deep right return wall merged into 1 draw call
   const rightWallW = 10.5;
-  const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(rightWallW, 12.0), wallMat);
-  rightWall.name = 'rightPlasterWall';
-  rightWall.position.set(winRightX + 0.45 + rightWallW / 2, 3.2, wallZ + 0.18);
-  rightWall.receiveShadow = true;
-  group.add(rightWall);
-
-  // Subtle recessed inner side wall connecting window jamb to right plaster wall
-  const jambReturn = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 12.0), wallMat);
-  jambReturn.rotation.y = -Math.PI / 2;
-  jambReturn.position.set(winRightX + 0.46, 3.2, wallZ - 0.20);
-  jambReturn.receiveShadow = true;
-  group.add(jambReturn);
+  const rightWallGeo = new THREE.PlaneGeometry(rightWallW, 12.0);
+  rightWallGeo.translate(winRightX + 0.45 + rightWallW / 2, 3.2, wallZ + 0.18);
+  const jambReturnGeo = new THREE.PlaneGeometry(0.76, 12.0);
+  jambReturnGeo.rotateY(-Math.PI / 2);
+  jambReturnGeo.translate(winRightX + 0.46, 3.2, wallZ - 0.20);
+  const rightWalls = new THREE.Mesh(mergeStaticGeos([rightWallGeo, jambReturnGeo]), wallMat);
+  rightWalls.name = 'rightPlasterWall';
+  rightWalls.receiveShadow = true;
+  group.add(rightWalls);
 
   // ---- 3) 2.5D Layered Outdoor Golden-Hour Plate (for parallax) ----
   const outdoorGroup = new THREE.Group();
@@ -1005,23 +1011,20 @@ export function createEnvironment(scene, renderer, loadingManager) {
   const makeBook = (bw, bh, bd, coverMat) => {
     const b = new THREE.Group();
     const coverT = 0.024;
-    const topC = new THREE.Mesh(new RoundedBoxGeometry(bw, coverT, bd, 2, 0.006), coverMat);
-    topC.position.y = bh - coverT / 2;
-    topC.castShadow = true;
-    topC.receiveShadow = true;
-    const botC = new THREE.Mesh(new RoundedBoxGeometry(bw, coverT, bd, 2, 0.006), coverMat);
-    botC.position.y = coverT / 2;
-    botC.castShadow = true;
-    botC.receiveShadow = true;
-    // Rounded spine on back-left/right
-    const spine = new THREE.Mesh(new RoundedBoxGeometry(bw, bh, coverT * 1.4, 2, 0.008), coverMat);
-    spine.position.set(0, bh / 2, -bd / 2 + coverT * 0.6);
-    spine.castShadow = true;
+    const topGeo = new RoundedBoxGeometry(bw, coverT, bd, 2, 0.006);
+    topGeo.translate(0, bh - coverT / 2, 0);
+    const botGeo = new RoundedBoxGeometry(bw, coverT, bd, 2, 0.006);
+    botGeo.translate(0, coverT / 2, 0);
+    const spineGeo = new RoundedBoxGeometry(bw, bh, coverT * 1.4, 2, 0.008);
+    spineGeo.translate(0, bh / 2, -bd / 2 + coverT * 0.6);
+    const cover = new THREE.Mesh(mergeStaticGeos([botGeo, topGeo, spineGeo]), coverMat);
+    cover.castShadow = true;
+    cover.receiveShadow = true;
     // Slightly inset page block visible on front & sides
     const pages = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.04, bh - coverT * 1.85, bd - 0.05), pagesMat);
     pages.position.set(0, bh / 2, 0.015);
     pages.receiveShadow = true;
-    b.add(botC, topC, spine, pages);
+    b.add(cover, pages);
     return b;
   };
 
@@ -1093,13 +1096,14 @@ export function createEnvironment(scene, renderer, loadingManager) {
     roughness: 0.58,
     metalness: 0.0,
   });
-  const baseRing = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.30, 0.055, 36), solidCeramicMat);
-  baseRing.position.y = 0.025;
-  baseRing.castShadow = true;
-  const topRing = new THREE.Mesh(new THREE.TorusGeometry(0.245, 0.032, 12, 36), solidCeramicMat);
-  topRing.rotation.x = Math.PI / 2;
-  topRing.position.y = 0.985;
-  lanternGroup.add(baseRing, topRing);
+  const baseRingGeo = new THREE.CylinderGeometry(0.32, 0.30, 0.055, 36);
+  baseRingGeo.translate(0, 0.025, 0);
+  const topRingGeo = new THREE.TorusGeometry(0.245, 0.032, 12, 36);
+  topRingGeo.rotateX(Math.PI / 2);
+  topRingGeo.translate(0, 0.985, 0);
+  const lanternRings = new THREE.Mesh(mergeStaticGeos([baseRingGeo, topRingGeo]), solidCeramicMat);
+  lanternRings.castShadow = true;
+  lanternGroup.add(lanternRings);
 
   // Warm glowing inner candle core (rich amber-gold HDR glow shining through pierced petal cutouts!)
   const glowCoreMat = new THREE.MeshBasicMaterial({
@@ -1194,7 +1198,15 @@ export function createEnvironment(scene, renderer, loadingManager) {
       if (obj instanceof THREE.Mesh) {
         obj.geometry?.dispose?.();
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        for (const m of mats) m?.dispose?.();
+        for (const m of mats) {
+          m?.dispose?.();
+          // Dispose textures attached to the material (e.g. the GLTF potted-plant leaf maps).
+          // THREE's dispose() is idempotent, so shared textures are safe to touch twice.
+          for (const texKey of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap', 'displacementMap']) {
+            const tex = m?.[texKey];
+            if (tex && typeof tex.dispose === 'function') tex.dispose();
+          }
+        }
       }
     });
     [

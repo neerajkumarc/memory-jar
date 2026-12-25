@@ -941,11 +941,23 @@ export function createJar(loadingManager, opts = {}) {
     if (low) {
       glassMaterial.transmission = 0;
       glassMaterial.transparent = true;
-      glassMaterial.opacity = 0.22;
+      glassMaterial.opacity = 0.24;
+      glassMaterial.depthWrite = false;
+      glassMaterial.premultipliedAlpha = true;
+      glassMaterial.envMapIntensity = 1.65;
+      glassMaterial.clearcoat = 1.0;
+      glassMaterial.clearcoatRoughness = 0.04;
+      glassMaterial.roughness = 0.04;
     } else {
       glassMaterial.transmission = 1.0;
       glassMaterial.transparent = false;
       glassMaterial.opacity = 1.0;
+      glassMaterial.depthWrite = true;
+      glassMaterial.premultipliedAlpha = false;
+      glassMaterial.envMapIntensity = 1.0;
+      glassMaterial.clearcoat = 0.42;
+      glassMaterial.clearcoatRoughness = 0.08;
+      glassMaterial.roughness = 0.045;
     }
     glassMaterial.needsUpdate = true;
   }

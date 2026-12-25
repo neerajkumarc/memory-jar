@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 
 /** @typedef {'low'|'med'|'high'} QualityLevel */
 
@@ -40,26 +39,38 @@ export function createRenderer(canvas) {
   // 0.72 transmission scale slashes double-pass fragment work by ~48% while keeping notes crisp!
   renderer.transmissionResolutionScale = isMobile ? 0.55 : 0.72;
 
-  // Optional KTX2Loader ready for compressed Basis textures under /basis/
-  const ktx2Loader = new KTX2Loader();
-  ktx2Loader.setTranscoderPath('/basis/');
-  ktx2Loader.detectSupport(renderer);
+  let activeLevel = isMobile ? 'med' : 'high';
+  let dynamicScale = 1.0;
+
+  function applyPixelRatio() {
+    const dpr = window.devicePixelRatio || 1;
+    const cap = activeLevel === 'low' ? 1.0 : (activeLevel === 'med' ? 1.5 : 2.0);
+    renderer.setPixelRatio(Math.max(0.65, Math.min(dpr, cap) * dynamicScale));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+  }
 
   /** @param {QualityLevel} level */
   function setQuality(level) {
-    const dpr = window.devicePixelRatio || 1;
+    activeLevel = level;
+    dynamicScale = 1.0;
     if (level === 'low') {
-      renderer.setPixelRatio(Math.min(dpr, 1.0));
       renderer.transmissionResolutionScale = 0.5;
     } else if (level === 'med') {
-      renderer.setPixelRatio(Math.min(dpr, 1.25));
       renderer.transmissionResolutionScale = 0.58;
     } else {
-      renderer.setPixelRatio(Math.min(dpr, capDpr));
       renderer.transmissionResolutionScale = isMobile ? 0.55 : 0.72;
     }
-    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    applyPixelRatio();
     renderer.shadowMap.needsUpdate = true;
+  }
+
+  /** @param {number} scale */
+  function setDynamicScale(scale) {
+    const clamped = Math.max(0.65, Math.min(1.0, scale));
+    if (Math.abs(clamped - dynamicScale) < 0.02) return false;
+    dynamicScale = clamped;
+    applyPixelRatio();
+    return true;
   }
 
   function requestShadowUpdate() {
@@ -90,15 +101,23 @@ export function createRenderer(canvas) {
   }
 
   function dispose() {
-    ktx2Loader.dispose();
     renderer.dispose();
+  }
+
+  // Pre-compile all render programs for the given scene/camera (resolves once every
+  // program has been compiled and shaders/textures uploaded). Call before revealing
+  // the scene to avoid a first-frame "Take one out" stutter.
+  async function compileAsync(sc, cam) {
+    return renderer.compileAsync(sc, cam);
   }
 
   return {
     renderer,
     maxAnisotropy,
-    ktx2Loader,
+    compileAsync,
     setQuality,
+    setDynamicScale,
+    getDynamicScale: () => dynamicScale,
     setToneMapping,
     getToneMapping,
     requestShadowUpdate,

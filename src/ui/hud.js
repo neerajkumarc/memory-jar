@@ -17,7 +17,7 @@ const ICON_SETTINGS = `<svg viewBox="0 0 24 24" width="18" height="18" fill="non
  *   onImport?: (file: File) => void,
  * }} opts
  */
-export function createHud({ root, onPick, onWrite, onMute, onExport, onImport }) {
+export function createHud({ root, onPick, onWrite, onMute, onExport, onImport, qualityPref = 'auto', onQualityPref }) {
   let currentState = STATES.BOOT;
   let muted = false;
   let menuOpen = false;
@@ -57,6 +57,22 @@ export function createHud({ root, onPick, onWrite, onMute, onExport, onImport })
   const divider = document.createElement('div');
   divider.className = 'mj-popover-divider';
 
+  const qualityLabel = document.createElement('div');
+  qualityLabel.className = 'mj-popover-meta';
+  qualityLabel.textContent = 'Quality';
+
+  const qualityBtn = document.createElement('button');
+  qualityBtn.type = 'button';
+  qualityBtn.className = 'mj-popover-item';
+  qualityBtn.setAttribute('role', 'menuitem');
+  const QUALITY_MODES = ['auto', 'high', 'low'];
+  const QUALITY_LABELS = { auto: 'Quality: Auto', high: 'Quality: High', low: 'Quality: Battery saver' };
+  let activeQualityPref = QUALITY_MODES.includes(qualityPref) ? qualityPref : 'auto';
+  qualityBtn.textContent = QUALITY_LABELS[activeQualityPref];
+
+  const divider2 = document.createElement('div');
+  divider2.className = 'mj-popover-divider';
+
   const exportBtn = document.createElement('button');
   exportBtn.type = 'button';
   exportBtn.className = 'mj-popover-item';
@@ -76,6 +92,8 @@ export function createHud({ root, onPick, onWrite, onMute, onExport, onImport })
 
   popover.appendChild(countLabel);
   popover.appendChild(divider);
+  popover.appendChild(qualityBtn);
+  popover.appendChild(divider2);
   popover.appendChild(exportBtn);
   popover.appendChild(importBtn);
   popover.appendChild(importInput);
@@ -171,6 +189,13 @@ export function createHud({ root, onPick, onWrite, onMute, onExport, onImport })
   settingsBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     setMenuOpen(!menuOpen);
+  });
+
+  qualityBtn.addEventListener('click', () => {
+    const idx = (QUALITY_MODES.indexOf(activeQualityPref) + 1) % QUALITY_MODES.length;
+    activeQualityPref = QUALITY_MODES[idx];
+    qualityBtn.textContent = QUALITY_LABELS[activeQualityPref];
+    onQualityPref?.(activeQualityPref);
   });
 
   exportBtn.addEventListener('click', () => {

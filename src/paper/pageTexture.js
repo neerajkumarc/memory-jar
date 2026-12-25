@@ -573,7 +573,26 @@ async function drawPhotos(ctx, photos) {
 }
 
 /**
- * Render an entry onto a fresh 1480 x 2100 HTMLCanvasElement.
+ * Ping-pong between two backing 1480 x 2100 canvases instead of allocating a fresh
+ * ~12.4 MB RGBA canvas on every renderPage() call (avoids colliding idleSheet & animSheet).
+ * @returns {HTMLCanvasElement}
+ */
+const pageBackCanvases = [null, null];
+let pageBackIdx = 0;
+function getPageBackCanvas() {
+  const idx = pageBackIdx;
+  pageBackIdx = 1 - pageBackIdx;
+  if (!pageBackCanvases[idx]) {
+    const c = document.createElement('canvas');
+    c.width = PAGE.width;
+    c.height = PAGE.height;
+    pageBackCanvases[idx] = c;
+  }
+  return pageBackCanvases[idx];
+}
+
+/**
+ * Render an entry onto a 1480 x 2100 HTMLCanvasElement (reused backing canvas).
  * @param {import('../core/contracts.js').Entry} entry
  * @returns {Promise<HTMLCanvasElement>}
  */
@@ -583,10 +602,10 @@ export async function renderPage(entry) {
     document.fonts.load('400 56px "Caveat"'),
   ]);
 
-  const canvas = document.createElement('canvas');
-  canvas.width = PAGE.width;
-  canvas.height = PAGE.height;
+  const canvas = getPageBackCanvas();
   const ctx = canvas.getContext('2d');
+  // The reused canvas may still carry the previous page's drawing state.
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
 
   // 1) Warm uncoated cotton/rag paper base
   ctx.fillStyle = '#f5ede0';

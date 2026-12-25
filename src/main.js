@@ -18,20 +18,21 @@ async function boot() {
   const root = /** @type {HTMLElement} */ (document.getElementById('ui-root'));
 
   const loaderOverlay = createLoadingOverlay(root);
-  await document.fonts.ready;
 
   // Shared LoadingManager so the scene fades in cleanly once every texture/HDRI is ready
   const loadingManager = new THREE.LoadingManager();
   let loadDone = false;
+  // The scene is only revealed after renderer.compileAsync() has run (programs pre-compiled).
+  let sceneCompiled = false;
   const markLoaded = () => {
     if (loadDone) return;
+    if (!sceneCompiled) return;
     loadDone = true;
     loaderOverlay.hide();
     canvas.classList.add('is-ready');
+    document.body.classList.add('scene-ready');
   };
   loadingManager.onLoad = markLoaded;
-  // Safety fallback in case a texture is cached synchronously or fails
-  setTimeout(markLoaded, 4500);
 
   const rendererCtrl = createRenderer(canvas);
   const { renderer } = rendererCtrl;
@@ -39,37 +40,64 @@ async function boot() {
   const camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.08, 60);
   const bus = createBus();
 
-  const lighting = await createLighting(scene, renderer, loadingManager);
+  // Environment + jar are synchronous (only their textures load via the LoadingManager)
   const environment = createEnvironment(scene, renderer, loadingManager);
-  // Align lantern PointLight & lattice SpotLight.map accurately to the ceramic lantern core
-  lighting.setLanternPosition(environment.lanternLightPos);
-
   const jar = createJar(loadingManager, { sillRestPos: environment.lidRestSpot });
   scene.add(jar.group);
 
-  const physics = await createPhysicsWorld();
+  // Parallelize independent async loads: HDRI (lighting) + Rapier physics world
+  const [lighting, physics] = await Promise.all([
+    createLighting(scene, renderer, loadingManager),
+    createPhysicsWorld(),
+  ]);
+  // Align lantern PointLight & lattice SpotLight.map accurately to the ceramic lantern core
+  lighting.setLanternPosition(environment.lanternLightPos);
+
   const notes = createNotes({ physics, scene, loadingManager });
   const journal = createJournal({ dateKey: flags.dateKey, seed: flags.seed, bus });
   const post = createPostProcessing(renderer, scene, camera);
 
-  // Adaptive quality tier starting point
+  // Quality tier selection: ?tier= > saved Settings pref > hardware heuristic (no deviceMemory reliance)
+  const QUALITY_PREF_KEY = 'memory-jar:quality';
+  let qualityPref = 'auto';
+  try {
+    const saved = window.localStorage.getItem(QUALITY_PREF_KEY);
+    if (saved === 'auto' || saved === 'high' || saved === 'low') qualityPref = saved;
+  } catch { /* ignore storage errors */ }
+
   const isMobile = typeof window.matchMedia === 'function'
     && window.matchMedia('(pointer: coarse)').matches;
   const lowCores = typeof navigator.hardwareConcurrency === 'number'
     && navigator.hardwareConcurrency > 0
     && navigator.hardwareConcurrency <= 4;
-  let currentQuality = isMobile || lowCores ? 'med' : 'high';
+
+  function resolveTier(pref) {
+    if (flags.tier) return flags.tier;
+    if (pref === 'high' || pref === 'low') return pref;
+    return isMobile || lowCores ? 'med' : 'high';
+  }
+  let currentQuality = resolveTier(qualityPref);
+  let animation = null;
 
   function applyQuality(level) {
     currentQuality = level;
+    document.documentElement.dataset.tier = level;
     rendererCtrl.setQuality(level);
     post.setQuality(level);
     lighting.setQuality(level);
     jar.setQuality(level);
+    animation?.dust?.setQuality?.(level);
+    post.resize(window.innerWidth, window.innerHeight);
   }
   applyQuality(currentQuality);
 
-  const animation = createAnimationSystem({
+  function setQualityPref(pref) {
+    qualityPref = pref;
+    try { window.localStorage.setItem(QUALITY_PREF_KEY, pref); } catch { /* ignore */ }
+    applyQuality(flags.tier ?? (pref === 'high' || pref === 'low' ? pref : (isMobile || lowCores ? 'med' : 'high')));
+  }
+
+  animation = createAnimationSystem({
     flags,
     scene,
     camera,
@@ -81,10 +109,17 @@ async function boot() {
     lighting,
     root,
     canvas,
+    qualityPref,
+    onQualityPref: setQualityPref,
     onShadowDirty: () => rendererCtrl.requestShadowUpdate(),
   });
+  animation.dust?.setQuality?.(currentQuality);
 
   await animation.start();
+
+  // Pre-compile all render programs & upload key textures before revealing the scene
+  await rendererCtrl.compileAsync(scene, camera);
+  sceneCompiled = true;
 
   // Force one clean shadow-baked render right before fade-in
   rendererCtrl.requestShadowUpdate();
@@ -102,8 +137,11 @@ async function boot() {
   let idleTimer = 0;
   let running = true;
   let lastPointerAt = 0;
-  const IDLE_FRAME_MS = 56; // ~18 fps ambient sway/flicker/dust
+  const IDLE_FRAME_MS = 56; // ~18 fps ambient sway/flicker/dust on high/med
+  const LOW_FRAME_MS = 33;  // ~30 fps cap on low tier
   const ACTIVE_WINDOW_MS = 1200;
+  let slowFrames = 0;
+  let fastFrames = 0;
 
   function onActivity() {
     lastPointerAt = performance.now();
@@ -117,6 +155,13 @@ async function boot() {
 
   function scheduleNext(fast) {
     if (!running || document.hidden) return;
+    if (currentQuality === 'low') {
+      idleTimer = window.setTimeout(() => {
+        idleTimer = 0;
+        if (running && !document.hidden) rafId = requestAnimationFrame(frame);
+      }, fast ? LOW_FRAME_MS : IDLE_FRAME_MS);
+      return;
+    }
     if (fast) {
       rafId = requestAnimationFrame(frame);
     } else {
@@ -137,8 +182,9 @@ async function boot() {
       return;
     }
 
+    const t0 = performance.now();
     const dt = Math.min(clock.getDelta(), 0.08);
-    const pointerHot = performance.now() - lastPointerAt < ACTIVE_WINDOW_MS;
+    const pointerHot = t0 - lastPointerAt < ACTIVE_WINDOW_MS;
 
     // Only re-render shadow map when shadow-casting objects are actually moving!
     if (animation.needsShadowUpdate ? animation.needsShadowUpdate() : activeAnim) {
@@ -147,6 +193,33 @@ async function boot() {
 
     animation.update(dt);
     post.render(dt);
+
+    // Dynamic resolution scaling with hysteresis (only during active rendering)
+    if (activeAnim || pointerHot) {
+      const frameMs = performance.now() - t0;
+      if (frameMs > 36) {
+        slowFrames++;
+        fastFrames = 0;
+        if (slowFrames >= 8) {
+          slowFrames = 0;
+          if (rendererCtrl.setDynamicScale(rendererCtrl.getDynamicScale() - 0.15)) {
+            post.resize(window.innerWidth, window.innerHeight);
+          }
+        }
+      } else if (frameMs < 14) {
+        fastFrames++;
+        slowFrames = 0;
+        if (fastFrames >= 20) {
+          fastFrames = 0;
+          if (rendererCtrl.setDynamicScale(rendererCtrl.getDynamicScale() + 0.10)) {
+            post.resize(window.innerWidth, window.innerHeight);
+          }
+        }
+      } else {
+        slowFrames = 0;
+        fastFrames = 0;
+      }
+    }
 
     const reduced = typeof window.matchMedia === 'function'
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches;

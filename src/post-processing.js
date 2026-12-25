@@ -178,6 +178,11 @@ export function createPostProcessing(renderer, scene, camera) {
 
   let elapsed = 0;
   function render(dt = 0) {
+    if (currentQuality === 'low') {
+      // Skip EffectComposer completely on low tier (CSS vignette + glass lookalike substitute)
+      renderer.render(scene, camera);
+      return;
+    }
     if (gradePass.enabled && dt) {
       elapsed += dt;
       gradePass.uniforms.uTime.value = elapsed;

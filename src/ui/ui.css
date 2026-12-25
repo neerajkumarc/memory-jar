@@ -26,13 +26,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 0 24px;
   background: linear-gradient(180deg, #e7dfd4 0%, #ead6be 100%);
-  color: #5b4938;
-  font-family: var(--serif);
-  font-size: 19px;
-  letter-spacing: 0.02em;
+  color: #4f3e2f;
   opacity: 1;
-  transition: opacity 520ms ease;
+  transition: opacity 620ms ease;
   pointer-events: none;
 }
 
@@ -40,23 +38,40 @@
   opacity: 0;
 }
 
-.mj-loader-inner {
+.mj-loader-quote {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
+  text-align: center;
+  font-family: var(--hand);
+  font-weight: 500;
+  font-size: clamp(27px, 6.2vw, 42px);
+  line-height: 1.28;
+  letter-spacing: 0.01em;
+  max-width: 92vw;
 }
 
-.mj-loader-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  background: #b98b55;
-  animation: mj-pulse 1.4s ease-in-out infinite;
+.mj-loader-line {
+  display: inline-block;
+  padding: 0 6px;
+  white-space: nowrap;
+  clip-path: inset(-15% 100% -15% -5%);
+  animation-name: mj-handwrite;
+  animation-timing-function: cubic-bezier(0.32, 0.08, 0.45, 1);
+  animation-fill-mode: forwards;
+  will-change: clip-path;
 }
 
-@keyframes mj-pulse {
-  0%, 100% { opacity: 0.35; transform: scale(0.85); }
-  50% { opacity: 1; transform: scale(1.15); }
+@keyframes mj-handwrite {
+  from { clip-path: inset(-15% 100% -15% -5%); }
+  to { clip-path: inset(-15% -5% -15% -5%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mj-loader-line {
+    animation: none;
+    clip-path: none;
+  }
 }
 
 .mj-icon-btn {

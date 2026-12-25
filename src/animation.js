@@ -182,6 +182,10 @@ const IDLE_PAPER_TRANSFORM = Object.freeze({
   scale: 0.52,
 });
 
+/** Horizontal sill extents (left pothos pot -> right stacked books & ceramic lantern) */
+const SCENE_MIN_X = -2.35;
+const SCENE_MAX_X = 2.65;
+
 /**
  * Main animation, interaction, ambient-life & sequence director.
  */
@@ -202,6 +206,13 @@ export function createAnimationSystem(ctx) {
   let pointerY = 0;
   let smoothPX = 0;
   let smoothPY = 0;
+  let panX = 0;
+  let panTargetX = 0;
+  let panMinX = 0;
+  let panMaxX = 0;
+  let panScale = 0.006;
+  let panVelocityX = 0;
+  let isPanning = false;
   let inSequence = false;
   let camTweenActive = false;
   let inPaperView = false;
@@ -280,7 +291,7 @@ export function createAnimationSystem(ctx) {
       px: camera.position.x,
       py: camera.position.y,
       pz: camera.position.z,
-      tx: basePose.target.x,
+      tx: basePose.target.x + (inPaperView ? 0 : panX),
       ty: basePose.target.y,
       tz: basePose.target.z,
     };
@@ -318,9 +329,21 @@ export function createAnimationSystem(ctx) {
     const pose = computeHeroCameraPose(camera);
     basePose.position.copy(pose.position);
     basePose.target.copy(pose.target);
+
+    // Compute horizontal pan range when the viewport is too narrow to show the whole sill (e.g. phones)
+    const aspect = Math.max(0.32, camera.aspect || window.innerWidth / window.innerHeight);
+    const vFovRad = THREE.MathUtils.degToRad(camera.fov || 32);
+    const halfVisW = pose.distance * Math.tan(vFovRad * 0.5) * aspect;
+    panMinX = Math.min(0, (SCENE_MIN_X + halfVisW) - pose.target.x);
+    panMaxX = Math.max(0, (SCENE_MAX_X - halfVisW) - pose.target.x);
+    panScale = (halfVisW * 2) / Math.max(window.innerWidth || 1, 1);
+    panX = THREE.MathUtils.clamp(panX, panMinX, panMaxX);
+    panTargetX = THREE.MathUtils.clamp(panTargetX, panMinX, panMaxX);
+    panVelocityX = 0;
+
     if (instant) {
-      camera.position.copy(pose.position);
-      camera.lookAt(pose.target);
+      camera.position.set(pose.position.x + panX, pose.position.y, pose.position.z);
+      camera.lookAt(pose.target.x + panX, pose.target.y, pose.target.z);
     }
   }
   applyHeroFraming(true);
@@ -453,7 +476,7 @@ export function createAnimationSystem(ctx) {
     inSequence = true;
     inPaperView = true;
     try {
-      sound.play('paper_fold', 0.24);
+      sound.play('paper_grab');
       sm.set(STATES.WRITING);
       syncHud();
       const entry = isDemoMode
@@ -570,6 +593,9 @@ export function createAnimationSystem(ctx) {
 
       sm.set(STATES.IDLE);
       inPaperView = false;
+      panX = 0;
+      panTargetX = 0;
+      panVelocityX = 0;
       await syncIdleSheetVisibility();
       syncHud();
     } finally {
@@ -588,6 +614,9 @@ export function createAnimationSystem(ctx) {
       await tweenCamera(basePose.position, basePose.target, 0.65);
       sm.set(STATES.IDLE);
       inPaperView = false;
+      panX = 0;
+      panTargetX = 0;
+      panVelocityX = 0;
       await syncIdleSheetVisibility();
       syncHud();
       hud.toast('Draft discarded');
@@ -660,14 +689,16 @@ export function createAnimationSystem(ctx) {
         sound.play('paper_settle');
         const rest = await notes.drop(sealed.id, { startPos: { x: (Math.random() - 0.5) * 0.14, y: jar.mouth.y - 0.02, z: (Math.random() - 0.5) * 0.14 } });
         if (!isDemoMode) await journal.saveRest(sealed.id, rest);
-        sound.play('lid_close');
-        await awaitAnim(jar.closeLid());
+        await awaitAnim(jar.closeLid({ onScrewStart: () => sound.play('lid_close') }));
       }
 
       currentEntry = null;
       await refreshMeta();
       sm.set(STATES.IDLE);
       inPaperView = false;
+      panX = 0;
+      panTargetX = 0;
+      panVelocityX = 0;
       await syncIdleSheetVisibility();
       syncHud();
     } finally {
@@ -738,7 +769,7 @@ export function createAnimationSystem(ctx) {
 
       const matched = getMatchedSheetPose();
       animSheet.mesh.visible = true;
-      sound.play('paper_fold', 0.34);
+      sound.play('paper_open');
       const unfold = { t: 1 };
       const flyTl = gsap.timeline();
       flyTl.to(animSheet.mesh.position, { x: matched.sheetPos.x, y: matched.sheetPos.y, z: matched.sheetPos.z, duration: 0.9, ease: 'power2.inOut' }, 0);
@@ -812,25 +843,64 @@ export function createAnimationSystem(ctx) {
           if (!isDemoMode) await journal.saveRest(target.id, rest);
         }
 
-        // Screw lid back on from the sill
-        sound.play('lid_close');
-        await awaitAnim(jar.closeLid());
+        // Screw lid back on from the sill (play sound when lid meets the threads)
+        await awaitAnim(jar.closeLid({ onScrewStart: () => sound.play('lid_close') }));
       }
 
       bus.emit(EVENTS.NOTE_RETURNED, target);
       currentEntry = null;
       sm.set(STATES.IDLE);
       inPaperView = false;
+      panX = 0;
+      panTargetX = 0;
+      panVelocityX = 0;
       syncHud();
     } finally {
       inSequence = false;
     }
   }
 
-  // ---- Pointer parallax & Raycaster hover/tap (jar -> take one out, paper/pencil -> write!) ----
+  // ---- Pointer parallax, narrow-screen horizontal drag pan & Raycaster hover/tap ----
   const hoverNdc = new THREE.Vector2();
   let lastHoverRaycastAt = 0;
+  let dragPointerId = -1;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let dragStartPan = 0;
+  let lastDragX = 0;
+  let lastDragAt = 0;
+  const canPan = () => (panMaxX - panMinX) > 0.04;
+
   function onPointerMove(e) {
+    // Handle horizontal drag panning on narrow/phone viewports first (zero raycasts!)
+    if (dragPointerId === e.pointerId && canPan() && sm.is(STATES.IDLE) && !inSequence && !inPaperView) {
+      const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
+      if (!isPanning && Math.abs(dx) > 7 && Math.abs(dx) > Math.abs(dy) * 0.9) {
+        isPanning = true;
+        panVelocityX = 0;
+        try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      }
+      if (isPanning) {
+        const now = performance.now();
+        const rawTarget = dragStartPan - dx * panScale;
+        // Soft rubber-band resistance at the edges of the windowsill
+        if (rawTarget < panMinX) panTargetX = panMinX + (rawTarget - panMinX) * 0.22;
+        else if (rawTarget > panMaxX) panTargetX = panMaxX + (rawTarget - panMaxX) * 0.22;
+        else panTargetX = rawTarget;
+
+        const dtMs = Math.max(8, now - lastDragAt);
+        const instVel = -((e.clientX - lastDragX) * panScale) / (dtMs * 0.001);
+        panVelocityX = panVelocityX * 0.4 + instVel * 0.6;
+        lastDragX = e.clientX;
+        lastDragAt = now;
+        return;
+      }
+    }
+
+    // Touch pointers shouldn't drive desktop parallax or hover raycasts
+    if (e.pointerType === 'touch') return;
+
     const w = window.innerWidth || 1;
     const h = window.innerHeight || 1;
     pointerX = (e.clientX / w) * 2 - 1;
@@ -865,9 +935,37 @@ export function createAnimationSystem(ctx) {
     downX = e.clientX;
     downY = e.clientY;
     downT = performance.now();
+    if (canPan() && sm.is(STATES.IDLE) && !inSequence && !inPaperView) {
+      dragPointerId = e.pointerId;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      dragStartPan = panTargetX;
+      lastDragX = e.clientX;
+      lastDragAt = downT;
+      isPanning = false;
+      panVelocityX = 0;
+    }
+  }
+  function endDrag(pointerId) {
+    if (dragPointerId !== pointerId) return;
+    const wasDragging = isPanning;
+    dragPointerId = -1;
+    isPanning = false;
+    try { canvas.releasePointerCapture(pointerId); } catch { /* ignore */ }
+    if (wasDragging) {
+      // Gentle flick momentum, then settle cleanly inside [panMinX, panMaxX]
+      const projected = panTargetX + THREE.MathUtils.clamp(panVelocityX, -3.2, 3.2) * 0.16;
+      panTargetX = THREE.MathUtils.clamp(projected, panMinX, panMaxX);
+      panVelocityX = 0;
+    }
+  }
+  function onPointerCancel(e) {
+    endDrag(e.pointerId);
   }
   function onPointerUp(e) {
-    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 10 || performance.now() - downT > 420) return;
+    const wasDragging = isPanning;
+    endDrag(e.pointerId);
+    if (wasDragging || Math.hypot(e.clientX - downX, e.clientY - downY) > 10 || performance.now() - downT > 420) return;
     if (!sm.is(STATES.IDLE) || inSequence) return;
     const rect = canvas.getBoundingClientRect();
     pointerNdc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
@@ -891,7 +989,7 @@ export function createAnimationSystem(ctx) {
     if (environment?.lantern && raycaster.intersectObject(environment.lantern, true).length > 0) {
       const next = !lighting.isLanternOn();
       lighting.setLanternOn(next);
-      sound.play('glass_clink', 0.16);
+      sound.play(next ? 'lamp_on' : 'lamp_off');
       return;
     }
 
@@ -910,6 +1008,7 @@ export function createAnimationSystem(ctx) {
   window.addEventListener('pointermove', onPointerMove, { passive: true });
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointerup', onPointerUp);
+  canvas.addEventListener('pointercancel', onPointerCancel);
 
   function update(dt) {
     const reduced = prefersReducedMotion();
@@ -917,16 +1016,25 @@ export function createAnimationSystem(ctx) {
     smoothPX += (pointerX - smoothPX) * damp;
     smoothPY += (pointerY - smoothPY) * damp;
 
-    // 1–2° subtle pointer camera parallax around the hero pose (ONLY when in hero view!)
-    if (!reduced && !camTweenActive && !inPaperView) {
-      const parallaxX = smoothPX * 0.16;
-      const parallaxY = smoothPY * 0.08;
+    // Smoothly damp horizontal pan offset (instant under reduced motion)
+    if (reduced) {
+      panX = THREE.MathUtils.clamp(panTargetX, panMinX, panMaxX);
+    } else {
+      const panDamp = 1 - Math.exp(-dt * (isPanning ? 22 : 10));
+      panX += (panTargetX - panX) * panDamp;
+      if (!isPanning && Math.abs(panTargetX - panX) < 0.001) panX = panTargetX;
+    }
+
+    // 1–2° subtle pointer camera parallax + horizontal phone pan (ONLY when in hero view!)
+    if (!camTweenActive && !inPaperView) {
+      const parallaxX = reduced || canPan() ? 0 : smoothPX * 0.16;
+      const parallaxY = reduced || canPan() ? 0 : smoothPY * 0.08;
       camera.position.set(
-        basePose.position.x + parallaxX,
+        basePose.position.x + panX + parallaxX,
         basePose.position.y + parallaxY,
         basePose.position.z,
       );
-      camera.lookAt(basePose.target);
+      camera.lookAt(basePose.target.x + panX, basePose.target.y, basePose.target.z);
     }
 
     const flicker = lighting.update(dt, reduced);
@@ -939,6 +1047,8 @@ export function createAnimationSystem(ctx) {
   const isActive = () =>
     inSequence ||
     camTweenActive ||
+    isPanning ||
+    Math.abs(panTargetX - panX) > 0.002 ||
     notes.isActive?.() ||
     sm.isTransitioning?.() ||
     Boolean(lighting.isLanternTransitioning?.());
@@ -989,6 +1099,7 @@ export function createAnimationSystem(ctx) {
       window.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointercancel', onPointerCancel);
       if (idleSheet) {
         scene.remove(idleSheet.mesh);
         idleSheet.dispose?.();

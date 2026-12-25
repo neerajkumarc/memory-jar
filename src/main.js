@@ -28,9 +28,10 @@ async function boot() {
     if (loadDone) return;
     if (!sceneCompiled) return;
     loadDone = true;
-    loaderOverlay.hide();
-    canvas.classList.add('is-ready');
-    document.body.classList.add('scene-ready');
+    loaderOverlay.hide(() => {
+      canvas.classList.add('is-ready');
+      document.body.classList.add('scene-ready');
+    });
   };
   loadingManager.onLoad = markLoaded;
 

@@ -869,7 +869,7 @@ export function createJar(loadingManager, opts = {}) {
     return tl;
   }
 
-  function closeLid() {
+  function closeLid(opts = {}) {
     killLidTl();
     isLidOpen = false;
     const tl = gsap.timeline({ onComplete: () => { if (activeLidTl === tl) activeLidTl = null; } });
@@ -885,6 +885,9 @@ export function createJar(loadingManager, opts = {}) {
     }, 0);
 
     // Step 2: Screw back down cleanly onto the glass threads
+    if (typeof opts.onScrewStart === 'function') {
+      tl.call(opts.onScrewStart, null, 0.64);
+    }
     tl.to(lidGroup.rotation, { y: Math.PI * 0.82, duration: 0.78, ease: 'power2.out' }, 0.64);
     tl.to(lidGroup.position, { y: 0, duration: 0.78, ease: 'power2.out' }, 0.64);
 

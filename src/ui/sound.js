@@ -1,27 +1,33 @@
 const STORAGE_KEY = 'memory-jar:muted';
 
 const SOUND_FILES = Object.freeze({
-  paper_fold: '/assets/sound/paper_fold.wav',
-  paper_settle: '/assets/sound/paper_settle.wav',
-  lid_open: '/assets/sound/lid_open.wav',
-  lid_close: '/assets/sound/lid_close.wav',
-  glass_clink: '/assets/sound/glass_clink.wav',
+  paper_fold: '/assets/sound/paper_fold.mp3',
+  paper_open: '/assets/sound/paper_open.mp3',
+  paper_grab: '/assets/sound/paper_grab.mp3',
+  paper_settle: '/assets/sound/paper_settle.mp3',
+  lid_open: '/assets/sound/lid_open.mp3',
+  lid_close: '/assets/sound/lid_close.mp3',
+  glass_clink: '/assets/sound/glass_clink.mp3',
+  lamp_on: '/assets/sound/lamp_on.mp3',
+  lamp_off: '/assets/sound/lamp_off.mp3',
 });
 
-/** 3 calm public-domain Erik Satie Gnossiennes — randomly picks one to loop on load */
+/** Single calm looping background piano track */
 const AMBIENT_TRACKS = Object.freeze([
-  '/assets/sound/calm_gnossienne_1.mp3',
-  '/assets/sound/calm_gnossienne_2.mp3',
-  '/assets/sound/calm_gnossienne_3.mp3',
+  '/assets/sound/bg_music.mp3',
 ]);
 
 const DEFAULT_VOLUME = Object.freeze({
-  paper_fold: 0.42,
-  paper_settle: 0.35,
+  paper_fold: 0.48,
+  paper_open: 0.50,
+  paper_grab: 0.55,
+  paper_settle: 0.45,
   lid_open: 0.48,
   lid_close: 0.5,
   glass_clink: 0.36,
-  ambient: 0.24,
+  lamp_on: 0.55,
+  lamp_off: 0.55,
+  ambient: 0.5,
 });
 
 function readMutedPref() {

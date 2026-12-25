@@ -4,18 +4,62 @@
  * - Optional ?debug lil-gui panel (exposure, tone mapping, lights, glass, lid, camera, post, quality)
  */
 
+const LOADER_QUOTES = [
+  ['We do not remember days,', 'we remember moments.'],
+  ['Collect moments, not things'],
+  ['Life is a collection of moments.'],
+];
+
 export function createLoadingOverlay(root) {
+  const lines = LOADER_QUOTES[Math.floor(Math.random() * LOADER_QUOTES.length)];
+  const lineDur = lines.length > 1 ? 0.95 : 1.35;
+  const lineStagger = 0.85;
+  const writeDoneMs = ((lines.length - 1) * lineStagger + lineDur) * 1000;
+  const reduced = typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const minVisibleUntil = performance.now() + (reduced ? 0 : writeDoneMs + 1000);
+
   const el = document.createElement('div');
   el.className = 'mj-loader';
-  el.innerHTML = `<div class="mj-loader-inner"><div class="mj-loader-dot"></div><span>Warming the light…</span></div>`;
+  const linesHtml = lines
+    .map(
+      (line, i) =>
+        `<span class="mj-loader-line" style="animation-delay:${(i * lineStagger).toFixed(2)}s;animation-duration:${lineDur.toFixed(2)}s">${line}</span>`,
+    )
+    .join('');
+  el.innerHTML = `<div class="mj-loader-quote" aria-label="${lines.join(' ')}">${linesHtml}</div>`;
   root.appendChild(el);
 
+  let waitTimer = 0;
+  let removeTimer = 0;
+  let hidden = false;
+
+  const reveal = (onReveal) => {
+    if (hidden) return;
+    hidden = true;
+    onReveal?.();
+    el.classList.add('is-hidden');
+    removeTimer = window.setTimeout(() => el.remove(), 680);
+  };
+
   return {
-    hide() {
-      el.classList.add('is-hidden');
-      setTimeout(() => el.remove(), 650);
+    hide(onReveal) {
+      if (hidden || waitTimer) return;
+      const remaining = Math.max(0, minVisibleUntil - performance.now());
+      if (remaining <= 0) {
+        reveal(onReveal);
+      } else {
+        waitTimer = window.setTimeout(() => {
+          waitTimer = 0;
+          reveal(onReveal);
+        }, remaining);
+      }
     },
     remove() {
+      if (waitTimer) clearTimeout(waitTimer);
+      if (removeTimer) clearTimeout(removeTimer);
+      waitTimer = 0;
+      removeTimer = 0;
       el.remove();
     },
   };

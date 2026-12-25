@@ -1,0 +1,67 @@
+@font-face {
+  font-family: 'Cormorant Garamond';
+  src: url('/assets/fonts/cormorant-garamond-latin.woff2') format('woff2');
+  font-weight: 400 500;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'Caveat';
+  src: url('/assets/fonts/caveat-latin.woff2') format('woff2');
+  font-weight: 400 500;
+  font-style: normal;
+  font-display: block;
+}
+
+:root {
+  --serif: 'Cormorant Garamond', Georgia, serif;
+  --hand: 'Caveat', cursive;
+  --ink: #332b23;
+  --ink-soft: #6c5d4e;
+  --paper: #f4ecdc;
+  --accent: #8a6a45;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #231d17;
+  color: var(--ink);
+  font-family: var(--serif);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+#ui-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.debug-badge {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 1000;
+  background: rgba(20, 18, 15, 0.78);
+  color: #f0e6d2;
+  font: 12px/1.4 ui-monospace, monospace;
+  padding: 4px 8px;
+  border-radius: 4px;
+  pointer-events: none;
+}

@@ -1,0 +1,295 @@
+import * as THREE from 'three';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+
+// PMREM cubemap resolution is identical between 1K & 2K HDRI, so 1K loads 4x faster & saves RAM!
+const HDR_URL = '/assets/hdri/lebombo_1k.hdr';
+
+/**
+ * Create a pierced petal/leaf lattice projection texture for the lantern's SpotLight.map.
+ * Casts warm scalloped golden petals onto the sunlit cream plaster wall behind the lantern.
+ */
+function createLanternLatticeMap() {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, size, size);
+
+  // Soft warm radial envelope
+  ctx.save();
+  ctx.translate(cx, cy);
+  const drawPetalRing = (count, r, len, wid, rotOffset, alpha) => {
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + rotOffset;
+      ctx.save();
+      ctx.rotate(a);
+      ctx.translate(0, -r);
+      const grad = ctx.createRadialGradient(0, 0, len * 0.05, 0, 0, len);
+      grad.addColorStop(0, `rgba(255, 224, 162, ${alpha})`);
+      grad.addColorStop(0.55, `rgba(255, 198, 120, ${alpha * 0.72})`);
+      grad.addColorStop(1, 'rgba(255, 180, 90, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, wid, len, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  };
+
+  drawPetalRing(6, size * 0.075, size * 0.09, size * 0.045, 0, 0.95);
+  drawPetalRing(10, size * 0.19, size * 0.11, size * 0.052, 0.25, 0.85);
+  drawPetalRing(12, size * 0.31, size * 0.11, size * 0.048, 0.1, 0.55);
+  drawPetalRing(14, size * 0.41, size * 0.09, size * 0.04, 0.35, 0.25);
+
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Simple deterministic 1D smooth value noise for gentle candle/lantern flicker.
+ * @param {number} t
+ */
+function smoothFlicker(t) {
+  return (
+    Math.sin(t * 2.1) * 0.35 +
+    Math.sin(t * 5.3 + 1.4) * 0.25 +
+    Math.sin(t * 9.7 + 2.8) * 0.15 +
+    Math.sin(t * 17.1 + 0.7) * 0.08
+  );
+}
+
+/**
+ * Build warm golden-hour window lighting:
+ * - Warm indoor HDRI via HDRLoader + PMREMGenerator (essential for glass & brushed silver!)
+ * - Key DirectionalLight (#FFB56B) low from the back-left through the window (2048 shadow map)
+ * - Soft HemisphereLight sky/oak fill
+ * - Window RectAreaLight glow (no shadows)
+ * - Rim highlight light for the jar edges & silver screw lid
+ * - Lantern warm PointLight + lattice SpotLight.map projected onto the plaster wall
+ *
+ * @param {THREE.Scene} scene
+ * @param {THREE.WebGLRenderer} renderer
+ * @param {THREE.LoadingManager} [loadingManager]
+ */
+export async function createLighting(scene, renderer, loadingManager) {
+  /** @type {THREE.WebGLRenderTarget | null} */
+  let envRT = null;
+  let environment = null;
+
+  try {
+    const loader = new HDRLoader(loadingManager);
+    const hdrTex = await loader.loadAsync(HDR_URL);
+    hdrTex.mapping = THREE.EquirectangularReflectionMapping;
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    envRT = pmrem.fromEquirectangular(hdrTex);
+    environment = envRT.texture;
+
+    scene.environment = environment;
+    scene.environmentIntensity = 0.56;
+    scene.environmentRotation = new THREE.Euler(0, Math.PI * 0.62, 0);
+
+    hdrTex.dispose();
+    pmrem.dispose();
+  } catch (err) {
+    console.warn('[lighting] HDRI load failed, using warm fallback', err);
+    scene.background = new THREE.Color(0xe6d6c3);
+  }
+
+  scene.background = new THREE.Color(0xdccbbc);
+
+  // 1) Key light: low golden-hour sun streaming from back-left through the window (1024 crisp static shadow map)
+  const keyLight = new THREE.DirectionalLight(0xffb56b, 2.55);
+  keyLight.name = 'goldenHourKey';
+  keyLight.position.set(-4.8, 2.85, -2.6);
+  keyLight.target.position.set(0.35, 0.35, 0.25);
+  keyLight.castShadow = true;
+  keyLight.shadow.mapSize.set(1024, 1024);
+  keyLight.shadow.camera.near = 1.0;
+  keyLight.shadow.camera.far = 14.0;
+  keyLight.shadow.camera.left = -3.8;
+  keyLight.shadow.camera.right = 4.2;
+  keyLight.shadow.camera.top = 3.4;
+  keyLight.shadow.camera.bottom = -2.2;
+  keyLight.shadow.bias = -0.00035;
+  keyLight.shadow.normalBias = 0.022;
+  keyLight.shadow.radius = 2.4;
+  scene.add(keyLight);
+  scene.add(keyLight.target);
+
+  // 2) Fill: soft cool-blue sky / warm light-oak bounce
+  const hemiLight = new THREE.HemisphereLight(0xd8e6f6, 0xb08a62, 0.44);
+  hemiLight.name = 'skyOakFill';
+  scene.add(hemiLight);
+
+  // 3) Lightweight Directional window glow (replaces expensive per-pixel LTC RectAreaLight)
+  const windowLight = new THREE.DirectionalLight(0xffe4c2, 0.52);
+  windowLight.name = 'windowGlowFill';
+  windowLight.position.set(-1.6, 2.35, -3.2);
+  windowLight.target.position.set(0.15, 0.75, 1.0);
+  windowLight.castShadow = false;
+  scene.add(windowLight);
+  scene.add(windowLight.target);
+
+  // 4) Soft front-right fill bounce so notes inside the jar stay luminous & dimensional
+  const frontFill = new THREE.DirectionalLight(0xfff0da, 0.24);
+  frontFill.name = 'frontBounceFill';
+  frontFill.position.set(2.8, 2.1, 4.6);
+  frontFill.target.position.set(0, 0.75, 0);
+  frontFill.castShadow = false;
+  scene.add(frontFill);
+  scene.add(frontFill.target);
+
+  // 5) Crisp rim highlight tracing the jar shoulders and brushed silver lid edges
+  const rimLight = new THREE.DirectionalLight(0xffe0b2, 0.65);
+  rimLight.name = 'jarRimLight';
+  rimLight.position.set(-2.4, 3.4, -3.6);
+  rimLight.target.position.set(0, 1.25, 0);
+  rimLight.castShadow = false;
+  scene.add(rimLight);
+  scene.add(rimLight.target);
+
+  // 6) Lantern warm interior PointLight + lattice SpotLight.map projected onto right plaster wall
+  const lanternBasePos = new THREE.Vector3(2.38, 1.10, -0.78);
+  const lanternPoint = new THREE.PointLight(0xff9f42, 1.45, 4.2, 2.0);
+  lanternPoint.name = 'lanternPointLight';
+  lanternPoint.position.copy(lanternBasePos);
+  lanternPoint.castShadow = false;
+  scene.add(lanternPoint);
+
+  const latticeMap = createLanternLatticeMap();
+  const lanternSpot = new THREE.SpotLight(0xffb454, 4.2, 4.4, Math.PI * 0.40, 0.48, 1.6);
+  lanternSpot.name = 'lanternLatticeSpot';
+  lanternSpot.position.set(lanternBasePos.x + 0.02, lanternBasePos.y + 0.05, lanternBasePos.z + 0.02);
+  lanternSpot.target.position.set(lanternBasePos.x + 0.35, lanternBasePos.y + 0.62, -2.55);
+  lanternSpot.map = latticeMap;
+  lanternSpot.castShadow = false; // lattice texture already projects crisp warm scallops at zero shadow cost!
+  scene.add(lanternSpot);
+  scene.add(lanternSpot.target);
+
+  // Second softer side projection casting crisp warm scallops onto the cream wall column
+  const lanternSpotSide = new THREE.SpotLight(0xffab48, 2.8, 3.8, Math.PI * 0.34, 0.52, 1.6);
+  lanternSpotSide.name = 'lanternLatticeSideSpot';
+  lanternSpotSide.position.set(lanternBasePos.x - 0.04, lanternBasePos.y + 0.08, lanternBasePos.z);
+  lanternSpotSide.target.position.set(lanternBasePos.x - 1.05, lanternBasePos.y + 0.45, -2.35);
+  lanternSpotSide.map = latticeMap;
+  lanternSpotSide.castShadow = false;
+  scene.add(lanternSpotSide);
+  scene.add(lanternSpotSide.target);
+
+  const lanternPointBaseIntensity = lanternPoint.intensity;
+  const lanternSpotBaseIntensity = lanternSpot.intensity;
+  const lanternSideBaseIntensity = lanternSpotSide.intensity;
+
+  let flickerTime = 0;
+  let lanternTargetOn = 1;
+  let lanternLevel = 1;
+
+  /**
+   * Update gentle candle/lantern flicker & smooth on/off fade.
+   * @param {number} dt
+   * @param {boolean} [reducedMotion]
+   * @returns {number} Normalized glow multiplier (0 when off, ~1.0 when on)
+   */
+  function update(dt, reducedMotion = false) {
+    const step = dt ? Math.min(dt, 0.08) : 0.016;
+    const damp = reducedMotion ? 1 : (1 - Math.exp(-step * 9.5));
+    lanternLevel += (lanternTargetOn - lanternLevel) * damp;
+    if (Math.abs(lanternTargetOn - lanternLevel) < 0.002) lanternLevel = lanternTargetOn;
+
+    if (!reducedMotion && dt) flickerTime += dt;
+    const f = lanternLevel <= 0.002
+      ? 0
+      : lanternLevel * (reducedMotion ? 1.0 : (1.0 + smoothFlicker(flickerTime) * 0.095));
+
+    lanternPoint.intensity = lanternPointBaseIntensity * f;
+    lanternSpot.intensity = lanternSpotBaseIntensity * f;
+    lanternSpotSide.intensity = lanternSideBaseIntensity * (f === 0 ? 0 : Math.max(0, f * (0.97 + (f - lanternLevel) * 0.25)));
+    return f;
+  }
+
+  function setLanternOn(on) {
+    lanternTargetOn = on ? 1 : 0;
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      lanternLevel = lanternTargetOn;
+    }
+  }
+  function isLanternOn() {
+    return lanternTargetOn > 0.5;
+  }
+  function isLanternTransitioning() {
+    return Math.abs(lanternTargetOn - lanternLevel) > 0.008;
+  }
+
+  /** @param {THREE.Vector3} pos */
+  function setLanternPosition(pos) {
+    lanternPoint.position.copy(pos);
+    lanternSpot.position.set(pos.x + 0.02, pos.y + 0.05, pos.z + 0.02);
+    lanternSpot.target.position.set(pos.x + 0.18, pos.y + 0.55, pos.z - 1.55);
+    lanternSpotSide.position.set(pos.x - 0.04, pos.y + 0.08, pos.z);
+    lanternSpotSide.target.position.set(pos.x - 0.95, pos.y + 0.55, pos.z - 1.55);
+  }
+
+  /** @param {'low'|'med'|'high'} level */
+  function setQuality(level) {
+    const size = level === 'low' ? 512 : 1024;
+    if (keyLight.shadow.mapSize.x !== size) {
+      keyLight.shadow.mapSize.set(size, size);
+      keyLight.shadow.map?.dispose();
+      keyLight.shadow.map = null;
+    }
+    lanternSpot.castShadow = false;
+    renderer.shadowMap.needsUpdate = true;
+  }
+
+  function dispose() {
+    keyLight.target.removeFromParent();
+    keyLight.removeFromParent();
+    hemiLight.removeFromParent();
+    windowLight.target?.removeFromParent?.();
+    windowLight.removeFromParent();
+    frontFill.target.removeFromParent();
+    frontFill.removeFromParent();
+    rimLight.target.removeFromParent();
+    rimLight.removeFromParent();
+    lanternPoint.removeFromParent();
+    lanternSpot.target.removeFromParent();
+    lanternSpot.removeFromParent();
+    lanternSpotSide.target.removeFromParent();
+    lanternSpotSide.removeFromParent();
+    latticeMap.dispose();
+    if (scene.environment === environment) scene.environment = null;
+    envRT?.dispose();
+    envRT = null;
+    environment = null;
+  }
+
+  return {
+    keyLight,
+    hemiLight,
+    windowLight,
+    frontFill,
+    rimLight,
+    lanternPoint,
+    lanternSpot,
+    lanternSpotSide,
+    environment,
+    setLanternPosition,
+    setLanternOn,
+    isLanternOn,
+    isLanternTransitioning,
+    setQuality,
+    update,
+    dispose,
+  };
+}

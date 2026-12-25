@@ -2,7 +2,7 @@
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** @returns {DebugFlags} */
+/** @returns {DebugFlags & { demo: number|null }} */
 export function parseDebug() {
   const q = new URLSearchParams(window.location.search);
   const date = q.get('date');
@@ -10,9 +10,14 @@ export function parseDebug() {
   const seed = seedRaw !== null && Number.isFinite(Number(seedRaw))
     ? Math.max(0, Math.min(500, Math.floor(Number(seedRaw))))
     : null;
+  const demoRaw = q.get('demo');
+  const demo = demoRaw !== null
+    ? (demoRaw === '' ? 40 : (Number.isFinite(Number(demoRaw)) ? Math.max(0, Math.min(200, Math.floor(Number(demoRaw)))) : 40))
+    : null;
   return {
     debug: q.has('debug'),
     seed,
+    demo,
     dateKey: date && DATE_RE.test(date) ? date : null,
     module: q.get('module'),
   };

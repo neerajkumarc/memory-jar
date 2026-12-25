@@ -1,0 +1,982 @@
+import * as THREE from 'three';
+import gsap from 'gsap';
+import { STATES, EVENTS } from './core/contracts.js';
+import { createStateMachine } from './core/state.js';
+import { renderPage } from './paper/pageTexture.js';
+import { createSheet } from './paper/sheet.js';
+import { createEditor } from './ui/editor.js';
+import { createReader } from './ui/reader.js';
+import { createHud } from './ui/hud.js';
+import { createSound } from './ui/sound.js';
+
+function prefersReducedMotion() {
+  return typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function awaitAnim(anim) {
+  if (!anim || anim.progress() >= 1) return Promise.resolve();
+  return new Promise((resolve) => {
+    const prevC = anim.eventCallback('onComplete');
+    const prevI = anim.eventCallback('onInterrupt');
+    let done = false;
+    const finish = () => { if (!done) { done = true; resolve(); } };
+    anim.eventCallback('onComplete', function () {
+      if (typeof prevC === 'function') prevC.apply(this, arguments);
+      finish();
+    });
+    anim.eventCallback('onInterrupt', function () {
+      if (typeof prevI === 'function') prevI.apply(this, arguments);
+      finish();
+    });
+  });
+}
+
+function tweenArc(obj, p0, p1, p2, duration, opts = {}) {
+  const st = { t: 0 };
+  const tmp = new THREE.Vector3();
+  return gsap.to(st, {
+    t: 1,
+    duration,
+    ease: opts.ease ?? 'power2.inOut',
+    onUpdate() {
+      const u = 1 - st.t;
+      tmp.set(0, 0, 0)
+        .addScaledVector(p0, u * u)
+        .addScaledVector(p1, 2 * u * st.t)
+        .addScaledVector(p2, st.t * st.t);
+      obj.position.copy(tmp);
+    },
+  });
+}
+
+/**
+ * GPU-animated drifting golden dust motes (zero CPU loop, zero per-frame buffer uploads!).
+ * @param {THREE.Scene} scene
+ */
+function createDustMotes(scene) {
+  const count = 64;
+  const positions = new Float32Array(count * 3);
+  const seeds = new Float32Array(count * 2);
+
+  for (let i = 0; i < count; i++) {
+    positions[i * 3] = (Math.random() - 0.5) * 4.8;
+    positions[i * 3 + 1] = Math.random(); // normalized height [0..1]
+    positions[i * 3 + 2] = -1.6 + Math.random() * 3.1;
+    seeds[i * 2] = Math.random() * Math.PI * 2;
+    seeds[i * 2 + 1] = 0.012 + Math.random() * 0.022; // gentle upward drift speed
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 2));
+
+  const uTime = { value: 0 };
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime,
+      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 1.5) },
+    },
+    vertexShader: /* glsl */ `
+      attribute vec2 aSeed;
+      uniform float uTime;
+      uniform float uPixelRatio;
+      varying float vAlpha;
+      void main() {
+        float phase = aSeed.x;
+        float speed = aSeed.y;
+        vec3 p = position;
+        float h = fract(p.y + uTime * speed);
+        p.y = 0.22 + h * 2.55;
+        p.x += sin(uTime * 0.42 + phase) * 0.14;
+        p.z += cos(uTime * 0.34 + phase * 1.3) * 0.09;
+        // Fade softly at bottom & top of sunbeam
+        vAlpha = smoothstep(0.0, 0.16, h) * (1.0 - smoothstep(0.82, 1.0, h)) * 0.56;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_PointSize = (18.0 * uPixelRatio) / max(-mv.z, 0.5);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying float vAlpha;
+      void main() {
+        float d = length(gl_PointCoord - vec2(0.5));
+        if (d > 0.5) discard;
+        float glow = smoothstep(0.5, 0.04, d);
+        gl_FragColor = vec4(1.0, 0.91, 0.72, glow * vAlpha);
+      }
+    `,
+  });
+
+  const points = new THREE.Points(geo, mat);
+  points.name = 'sunbeamDustMotes';
+  points.frustumCulled = false;
+  scene.add(points);
+
+  function update(dt, reducedMotion = false) {
+    if (reducedMotion || !dt) return;
+    uTime.value += dt;
+  }
+
+  return {
+    points,
+    update,
+    dispose() {
+      points.removeFromParent();
+      geo.dispose();
+      mat.dispose();
+    },
+  };
+}
+
+/**
+ * Compute camera pose so the jar (height 2.0, centered at origin) is the hero:
+ * - FOV 32°, looking down ~15°
+ * - Jar occupies ~55–60% of viewport height
+ * - Portrait screens match Image 2 tightly; landscape extends sideways cleanly
+ *
+ * @param {THREE.PerspectiveCamera} camera
+ */
+export function computeHeroCameraPose(camera) {
+  const aspect = Math.max(0.32, camera.aspect || window.innerWidth / window.innerHeight);
+  const vFovRad = THREE.MathUtils.degToRad(camera.fov || 32);
+  const jarHeight = 2.04;
+  // Keep jar comfortably breathing at ~55-57% height on landscape and ~46-50% on narrow portrait
+  // so left pothos, right lantern/books, and sill props all frame cleanly like Image 2.
+  const targetFill = aspect < 0.85 ? 0.44 : 0.56;
+
+  const baseDist = (jarHeight / targetFill) / (2 * Math.tan(vFovRad * 0.5));
+  const pitchRad = THREE.MathUtils.degToRad(15.2);
+
+  const target = new THREE.Vector3(
+    aspect < 0.85 ? 0.08 : 0.0,
+    aspect < 0.85 ? 0.86 : 0.94,
+    0.0,
+  );
+
+  const yawRad = aspect < 0.85 ? THREE.MathUtils.degToRad(-11.0) : THREE.MathUtils.degToRad(-8.5);
+  const horiz = Math.cos(pitchRad) * baseDist;
+  const pos = new THREE.Vector3(
+    target.x + Math.sin(yawRad) * horiz,
+    target.y + Math.sin(pitchRad) * baseDist,
+    target.z + Math.cos(yawRad) * horiz,
+  );
+
+  return { position: pos, target, distance: baseDist };
+}
+
+/** Exact resting transform for the cream ruled A5 journal paper on the oak sill */
+const IDLE_PAPER_TRANSFORM = Object.freeze({
+  position: Object.freeze({ x: 0.0, y: 0.008, z: 1.32 }),
+  rotation: Object.freeze({ x: -Math.PI / 2, y: 0, z: 0 }),
+  scale: 0.52,
+});
+
+/**
+ * Main animation, interaction, ambient-life & sequence director.
+ */
+export function createAnimationSystem(ctx) {
+  const { scene, camera, bus, jar, notes, journal, environment, lighting, root, canvas, flags, onShadowDirty } = ctx;
+  const sound = createSound();
+  const dust = createDustMotes(scene);
+
+  const sm = createStateMachine((next, prev) => {
+    bus.emit(EVENTS.STATE_CHANGE, next, prev);
+  });
+
+  const basePose = {
+    position: new THREE.Vector3(),
+    target: new THREE.Vector3(),
+  };
+  let pointerX = 0;
+  let pointerY = 0;
+  let smoothPX = 0;
+  let smoothPY = 0;
+  let inSequence = false;
+  let camTweenActive = false;
+  let inPaperView = false;
+
+  const isDemoMode = flags?.demo !== null && flags?.demo !== undefined;
+  /** @type {any[]} */
+  let demoEntries = [];
+  let sealedCount = 0;
+  let hasSealedToday = false;
+  let activeDraft = null;
+  let currentEntry = null;
+  /** @type {any} */
+  let idleSheet = null;
+  /** @type {any} */
+  let animSheet = null;
+  let disposed = false;
+
+  const raycaster = new THREE.Raycaster();
+  const pointerNdc = new THREE.Vector2();
+  let lastHoverAt = 0;
+  let wasHoveringJar = false;
+
+  function placeIdleSheet(sheet) {
+    sheet.mesh.position.set(
+      IDLE_PAPER_TRANSFORM.position.x,
+      IDLE_PAPER_TRANSFORM.position.y,
+      IDLE_PAPER_TRANSFORM.position.z,
+    );
+    sheet.mesh.rotation.set(
+      IDLE_PAPER_TRANSFORM.rotation.x,
+      IDLE_PAPER_TRANSFORM.rotation.y,
+      IDLE_PAPER_TRANSFORM.rotation.z,
+    );
+    sheet.mesh.scale.setScalar(IDLE_PAPER_TRANSFORM.scale);
+  }
+
+  async function ensureIdleSheet(entry) {
+    const pageCanvas = await renderPage(entry);
+    if (!idleSheet) {
+      // Lightweight 16x22 mesh when idle/flat (~30x fewer triangles than 90x120!)
+      idleSheet = createSheet(pageCanvas, { segX: 16, segY: 22 });
+      idleSheet.mesh.name = 'idle-journal-sheet';
+      scene.add(idleSheet.mesh);
+    } else {
+      idleSheet.updateCanvas(pageCanvas);
+    }
+    idleSheet.setFold(0);
+    placeIdleSheet(idleSheet);
+    idleSheet.mesh.visible = true;
+    onShadowDirty?.();
+  }
+
+  async function syncIdleSheetVisibility() {
+    const showPaper = isDemoMode || !hasSealedToday || Boolean(activeDraft);
+    environment.setSparePaperVisible?.(showPaper);
+    if (showPaper) {
+      const entry = isDemoMode
+        ? { id: 'demo-today', dateKey: journal.todayKey(), createdAt: Date.now(), sealedAt: null, text: '', photos: [], rest: null }
+        : (activeDraft ?? await journal.getDraft(journal.todayKey()));
+      await ensureIdleSheet(entry);
+    } else if (idleSheet) {
+      idleSheet.mesh.visible = false;
+      onShadowDirty?.();
+    }
+  }
+
+  /** Lightweight camera glide tween (pauses pointer parallax during glide) */
+  function tweenCamera(toPos, toTarget, duration = 0.72) {
+    if (prefersReducedMotion()) {
+      camera.position.copy(toPos);
+      camera.lookAt(toTarget);
+      return Promise.resolve();
+    }
+    camTweenActive = true;
+    const state = {
+      px: camera.position.x,
+      py: camera.position.y,
+      pz: camera.position.z,
+      tx: basePose.target.x,
+      ty: basePose.target.y,
+      tz: basePose.target.z,
+    };
+    return awaitAnim(gsap.to(state, {
+      px: toPos.x,
+      py: toPos.y,
+      pz: toPos.z,
+      tx: toTarget.x,
+      ty: toTarget.y,
+      tz: toTarget.z,
+      duration,
+      ease: 'power2.inOut',
+      onUpdate() {
+        camera.position.set(state.px, state.py, state.pz);
+        camera.lookAt(state.tx, state.ty, state.tz);
+      },
+      onComplete() {
+        camTweenActive = false;
+      },
+      onInterrupt() {
+        camTweenActive = false;
+      },
+    }));
+  }
+
+  function getPaperZoomPose() {
+    const p = IDLE_PAPER_TRANSFORM.position;
+    return {
+      position: new THREE.Vector3(p.x, p.y + 1.55, p.z + 0.14),
+      target: new THREE.Vector3(p.x, p.y, p.z),
+    };
+  }
+
+  function applyHeroFraming(instant = true) {
+    const pose = computeHeroCameraPose(camera);
+    basePose.position.copy(pose.position);
+    basePose.target.copy(pose.target);
+    if (instant) {
+      camera.position.copy(pose.position);
+      camera.lookAt(pose.target);
+    }
+  }
+  applyHeroFraming(true);
+
+  function removeAnimSheet() {
+    if (animSheet) {
+      scene.remove(animSheet.mesh);
+      animSheet.dispose?.();
+      animSheet = null;
+    }
+  }
+
+  async function refreshMeta() {
+    if (isDemoMode) {
+      sealedCount = demoEntries.length;
+      hasSealedToday = false;
+      activeDraft = null;
+      return;
+    }
+    sealedCount = await journal.countSealed();
+    hasSealedToday = await journal.hasSealedToday();
+    activeDraft = await journal.getStoredDraft();
+
+    // Update dynamic tag year from sealed entries (defaults to current year)
+    try {
+      const entries = await journal.getSealedEntries();
+      if (entries.length > 0) {
+        const latest = entries[entries.length - 1];
+        const yr = String(latest.dateKey || '').slice(0, 4);
+        if (/^\d{4}$/.test(yr)) jar.setYear(Number(yr));
+      } else {
+        jar.setYear(new Date().getFullYear());
+      }
+    } catch {
+      jar.setYear(new Date().getFullYear());
+    }
+  }
+
+  function syncHud() {
+    hud.setState(sm.get(), {
+      sealedCount,
+      hasSealedToday,
+      hasActiveDraft: Boolean(activeDraft),
+      muted: sound.isMuted(),
+    });
+  }
+
+  const editor = createEditor({
+    root,
+    journal,
+    async onSeal(entry) { await handleSeal(entry); },
+    async onDiscard(entry) { await handleDiscard(entry); },
+    async onClose() { await handleCloseEditor(); },
+  });
+
+  const reader = createReader({
+    root,
+    async onReturn(entry) { await handleReturn(entry); },
+  });
+
+  const hud = createHud({
+    root,
+    onPick: () => { void handlePick(); },
+    onWrite: () => { void handleOpenEditor(); },
+    onMute: (m) => {
+      sound.setMuted(m);
+      bus.emit(EVENTS.MUTE_CHANGED, m);
+    },
+    onExport: async () => {
+      try {
+        await journal.downloadBackup();
+        hud.toast('Backup saved');
+      } catch {
+        hud.toast('Could not export backup');
+      }
+    },
+    onImport: async (file) => {
+      try {
+        const res = await journal.importBackupFile(file);
+        const sealed = await journal.getSealedEntries();
+        notes.restore(sealed);
+        await refreshMeta();
+        syncHud();
+        hud.toast(`Restored ${res?.importedCount ?? sealed.length} notes`);
+      } catch {
+        hud.toast('Could not import that file');
+      }
+    },
+  });
+
+  /**
+   * Compute exact front-on pose so the lifted 3D A5 sheet fills the exact same
+   * screen rectangle as the HTML `.mj-page` editor/reader overlay (no over-zoom!).
+   */
+  function getMatchedSheetPose() {
+    const sheetScale = 0.80;
+    const sheetW = 1.48 * sheetScale;
+    const sheetH = 2.10 * sheetScale;
+    const center = new THREE.Vector3(0, 0.94, 1.55);
+
+    const aspect = Math.max(0.32, camera.aspect || (window.innerWidth / window.innerHeight));
+    const vFov = THREE.MathUtils.degToRad(camera.fov || 32);
+    const tanHalf = Math.tan(vFov * 0.5);
+
+    const hFill = Math.min(0.84, Math.max(0.55, (window.innerHeight - 116) / Math.max(window.innerHeight, 320)));
+    const wFill = Math.min(0.90, 620 / Math.max(window.innerWidth, 320));
+    const distH = (sheetH / hFill) / (2 * tanHalf);
+    const distW = (sheetW / wFill) / (2 * tanHalf * aspect);
+    const camDist = Math.max(distH, distW);
+
+    // Slight downward shift on lookAt so sheet sits cleanly above the action buttons bar
+    const targetY = center.y - sheetH * 0.045;
+    return {
+      sheetPos: center,
+      sheetRot: new THREE.Euler(0, 0, 0),
+      sheetScale,
+      camPos: new THREE.Vector3(center.x, targetY, center.z + camDist),
+      camTarget: new THREE.Vector3(center.x, targetY, center.z),
+    };
+  }
+
+  async function handleOpenEditor() {
+    if (inSequence || !sm.is(STATES.IDLE)) return;
+    if (!isDemoMode && hasSealedToday && !activeDraft) {
+      hud.toast('Come back tomorrow');
+      return;
+    }
+    inSequence = true;
+    inPaperView = true;
+    try {
+      sound.play('paper_fold', 0.24);
+      sm.set(STATES.WRITING);
+      syncHud();
+      const entry = isDemoMode
+        ? { id: `demo-draft-${Date.now()}`, dateKey: journal.todayKey(), createdAt: Date.now(), sealedAt: null, text: '', photos: [], rest: null }
+        : await journal.getActiveDraft();
+      currentEntry = entry;
+      await ensureIdleSheet(entry);
+
+      const matched = getMatchedSheetPose();
+
+      if (!prefersReducedMotion() && idleSheet) {
+        // Lift paper straight up facing the camera at the exact size/position of .mj-page!
+        const liftTl = gsap.timeline();
+        liftTl.to(idleSheet.mesh.position, {
+          x: matched.sheetPos.x,
+          y: matched.sheetPos.y,
+          z: matched.sheetPos.z,
+          duration: 0.72,
+          ease: 'power2.inOut',
+        }, 0);
+        liftTl.to(idleSheet.mesh.rotation, {
+          x: matched.sheetRot.x,
+          y: matched.sheetRot.y,
+          z: matched.sheetRot.z,
+          duration: 0.72,
+          ease: 'power2.inOut',
+        }, 0);
+        liftTl.to(idleSheet.mesh.scale, {
+          x: matched.sheetScale,
+          y: matched.sheetScale,
+          z: matched.sheetScale,
+          duration: 0.72,
+          ease: 'power2.inOut',
+        }, 0);
+        await Promise.all([
+          tweenCamera(matched.camPos, matched.camTarget, 0.72),
+          awaitAnim(liftTl),
+        ]);
+      }
+
+      editor.open(entry);
+      editor.setOpacity(0);
+      editor.setEnabled(true);
+      // Smooth 280ms crossfade while the matched 3D sheet stays underneath (zero pop!)
+      const fade = { v: 0 };
+      await awaitAnim(gsap.to(fade, {
+        v: 1,
+        duration: prefersReducedMotion() ? 0.1 : 0.28,
+        ease: 'power1.out',
+        onUpdate: () => editor.setOpacity(fade.v),
+        onComplete: () => { if (idleSheet) idleSheet.mesh.visible = false; },
+      }));
+    } finally {
+      inSequence = false;
+    }
+  }
+
+  async function handleCloseEditor() {
+    if (inSequence || !sm.is(STATES.WRITING)) return;
+    inSequence = true;
+    try {
+      const entry = editor.getEntry();
+      if (!isDemoMode && entry && entry.sealedAt === null && ((entry.text ?? '').trim() || entry.photos?.length)) {
+        await journal.saveDraft(entry);
+      }
+      const matched = getMatchedSheetPose();
+      if (entry) {
+        await ensureIdleSheet(entry);
+        // Start sheet at the exact same pose as .mj-page so crossfade back is invisible!
+        if (!prefersReducedMotion() && idleSheet) {
+          idleSheet.mesh.position.copy(matched.sheetPos);
+          idleSheet.mesh.rotation.copy(matched.sheetRot);
+          idleSheet.mesh.scale.setScalar(matched.sheetScale);
+        }
+      }
+      const fade = { v: 1 };
+      await awaitAnim(gsap.to(fade, {
+        v: 0,
+        duration: prefersReducedMotion() ? 0.1 : 0.26,
+        ease: 'power1.in',
+        onUpdate: () => editor.setOpacity(fade.v),
+      }));
+      editor.close();
+      currentEntry = null;
+      await refreshMeta();
+
+      if (!prefersReducedMotion() && idleSheet?.mesh?.visible) {
+        const downTl = gsap.timeline();
+        downTl.to(idleSheet.mesh.position, {
+          x: IDLE_PAPER_TRANSFORM.position.x,
+          y: IDLE_PAPER_TRANSFORM.position.y,
+          z: IDLE_PAPER_TRANSFORM.position.z,
+          duration: 0.68,
+          ease: 'power2.inOut',
+        }, 0);
+        downTl.to(idleSheet.mesh.rotation, {
+          x: IDLE_PAPER_TRANSFORM.rotation.x,
+          y: IDLE_PAPER_TRANSFORM.rotation.y,
+          z: IDLE_PAPER_TRANSFORM.rotation.z,
+          duration: 0.68,
+          ease: 'power2.inOut',
+        }, 0);
+        downTl.to(idleSheet.mesh.scale, {
+          x: IDLE_PAPER_TRANSFORM.scale,
+          y: IDLE_PAPER_TRANSFORM.scale,
+          z: IDLE_PAPER_TRANSFORM.scale,
+          duration: 0.68,
+          ease: 'power2.inOut',
+        }, 0);
+        await Promise.all([tweenCamera(basePose.position, basePose.target, 0.68), awaitAnim(downTl)]);
+      } else {
+        await tweenCamera(basePose.position, basePose.target, 0.65);
+      }
+
+      sm.set(STATES.IDLE);
+      inPaperView = false;
+      await syncIdleSheetVisibility();
+      syncHud();
+    } finally {
+      inSequence = false;
+    }
+  }
+
+  async function handleDiscard(entry) {
+    if (inSequence || !sm.is(STATES.WRITING)) return;
+    inSequence = true;
+    try {
+      if (!isDemoMode && entry?.id) await journal.discard(entry.id);
+      editor.close();
+      currentEntry = null;
+      await refreshMeta();
+      await tweenCamera(basePose.position, basePose.target, 0.65);
+      sm.set(STATES.IDLE);
+      inPaperView = false;
+      await syncIdleSheetVisibility();
+      syncHud();
+      hud.toast('Draft discarded');
+    } finally {
+      inSequence = false;
+    }
+  }
+
+  async function handleSeal(entry) {
+    if (inSequence || (!sm.is(STATES.WRITING) && !sm.is(STATES.IDLE))) return;
+    if (!entry?.id) return;
+    inSequence = true;
+    try {
+      sm.set(STATES.SEALING);
+      editor.setEnabled(false);
+      syncHud();
+
+      let sealed = entry;
+      if (!isDemoMode) {
+        if (entry.sealedAt === null) await journal.saveDraft(entry);
+        sealed = await journal.seal(entry.id);
+      } else {
+        sealed = { ...entry, sealedAt: Date.now() };
+        demoEntries.push(sealed);
+      }
+      currentEntry = sealed;
+      bus.emit(EVENTS.NOTE_SEALED, sealed);
+
+      // Crossfade editor -> lightweight 3D sheet starting at the EXACT same pose & size as .mj-page (zero jump!)
+      const matched = getMatchedSheetPose();
+      const pageCanvas = await renderPage(sealed);
+      removeAnimSheet();
+      animSheet = createSheet(pageCanvas, { segX: 28, segY: 38 });
+      animSheet.setFold(0);
+      animSheet.mesh.position.copy(matched.sheetPos);
+      animSheet.mesh.rotation.copy(matched.sheetRot);
+      animSheet.mesh.scale.setScalar(matched.sheetScale);
+      scene.add(animSheet.mesh);
+      if (idleSheet) idleSheet.mesh.visible = false;
+
+      const fade = { v: 1 };
+      await awaitAnim(gsap.to(fade, { v: 0, duration: prefersReducedMotion() ? 0.08 : 0.24, onUpdate: () => editor.setOpacity(fade.v) }));
+      editor.close();
+      const camBackPromise = tweenCamera(basePose.position, basePose.target, 0.78);
+
+      if (prefersReducedMotion()) {
+        removeAnimSheet();
+        const rest = await notes.drop(sealed.id, { startPos: { x: 0, y: 1.8, z: 0 } });
+        if (!isDemoMode) await journal.saveRest(sealed.id, rest);
+      } else {
+        // Lid unscrews to oak sill while note folds & drops in under physics
+        sound.play('lid_open');
+        const lidOpen = jar.openLid();
+        sound.play('paper_fold');
+        const foldState = { t: 0 };
+        const tl = gsap.timeline();
+        tl.to(foldState, { t: 1, duration: 1.25, ease: 'power1.inOut', onUpdate: () => animSheet?.setFold(foldState.t) }, 0);
+        tl.to(animSheet.mesh.scale, { x: 0.34, y: 0.34, z: 0.34, duration: 0.9, ease: 'power2.inOut' }, 0.35);
+        tl.add(tweenArc(
+          animSheet.mesh,
+          matched.sheetPos.clone(),
+          new THREE.Vector3(0, 2.82, 0.9),
+          new THREE.Vector3(0, jar.mouth.y + 0.08, 0),
+          1.15,
+        ), 0.72);
+        tl.to(animSheet.mesh.rotation, { x: -Math.PI * 0.5, y: 0.2, z: 0, duration: 1.0, ease: 'power2.inOut' }, 0.72);
+        await Promise.all([camBackPromise, awaitAnim(lidOpen), awaitAnim(tl)]);
+
+        removeAnimSheet();
+        sound.play('paper_settle');
+        const rest = await notes.drop(sealed.id, { startPos: { x: (Math.random() - 0.5) * 0.14, y: jar.mouth.y - 0.02, z: (Math.random() - 0.5) * 0.14 } });
+        if (!isDemoMode) await journal.saveRest(sealed.id, rest);
+        sound.play('lid_close');
+        await awaitAnim(jar.closeLid());
+      }
+
+      currentEntry = null;
+      await refreshMeta();
+      sm.set(STATES.IDLE);
+      inPaperView = false;
+      await syncIdleSheetVisibility();
+      syncHud();
+    } finally {
+      inSequence = false;
+    }
+  }
+
+  async function handlePick() {
+    if (inSequence || !sm.is(STATES.IDLE)) return;
+    if (sealedCount <= 0) {
+      hud.toast('The jar is empty');
+      return;
+    }
+    inSequence = true;
+    try {
+      const picked = isDemoMode
+        ? demoEntries[Math.floor(Math.random() * demoEntries.length)]
+        : await journal.pickRandom();
+      if (!picked) {
+        hud.toast('The jar is empty');
+        return;
+      }
+
+      sm.set(STATES.PICKING);
+      inPaperView = true;
+      currentEntry = picked;
+      bus.emit(EVENTS.NOTE_PICKED, picked);
+      syncHud();
+
+      if (prefersReducedMotion()) {
+        reader.open(picked);
+        reader.setOpacity(1);
+        sm.set(STATES.READING);
+        syncHud();
+        return;
+      }
+
+      // 1) Lid unscrews rotating upward & sets down on the oak sill
+      sound.play('glass_clink', 0.26);
+      jar.bump(0.75);
+      sound.play('lid_open');
+      await awaitAnim(jar.openLid());
+
+      // 2) Chosen note travels up through neck along a curve, flies toward camera & unfolds
+      notes.jostle(0.55);
+      const packet = notes.lift(picked.id);
+      const pageCanvas = await renderPage(picked);
+      removeAnimSheet();
+      animSheet = createSheet(pageCanvas, { segX: 28, segY: 38 });
+      animSheet.setFold(1);
+      animSheet.mesh.scale.setScalar(0.32);
+      animSheet.mesh.visible = false;
+      scene.add(animSheet.mesh);
+
+      if (packet) {
+        scene.add(packet);
+        const startP = packet.position.clone();
+        const midP = new THREE.Vector3(0, jar.mouth.y + 0.12, 0);
+        const endP = new THREE.Vector3(0, jar.mouth.y + 0.55, 0.35);
+        await awaitAnim(tweenArc(packet, startP, midP, endP, 0.9, { ease: 'power2.out' }));
+        animSheet.mesh.position.copy(packet.position);
+        animSheet.mesh.rotation.copy(packet.rotation);
+        packet.removeFromParent();
+      } else {
+        animSheet.mesh.position.set(0, jar.mouth.y + 0.4, 0.2);
+      }
+
+      const matched = getMatchedSheetPose();
+      animSheet.mesh.visible = true;
+      sound.play('paper_fold', 0.34);
+      const unfold = { t: 1 };
+      const flyTl = gsap.timeline();
+      flyTl.to(animSheet.mesh.position, { x: matched.sheetPos.x, y: matched.sheetPos.y, z: matched.sheetPos.z, duration: 0.9, ease: 'power2.inOut' }, 0);
+      flyTl.to(animSheet.mesh.rotation, { x: matched.sheetRot.x, y: matched.sheetRot.y, z: matched.sheetRot.z, duration: 0.9, ease: 'power2.inOut' }, 0);
+      flyTl.to(animSheet.mesh.scale, { x: matched.sheetScale, y: matched.sheetScale, z: matched.sheetScale, duration: 0.9, ease: 'power2.inOut' }, 0);
+      flyTl.to(unfold, { t: 0, duration: 0.9, ease: 'power2.out', onUpdate: () => animSheet?.setFold(unfold.t) }, 0.15);
+      await Promise.all([tweenCamera(matched.camPos, matched.camTarget, 0.9), awaitAnim(flyTl)]);
+
+      // 3) Seamless crossfade to crisp selectable HTML reader (exact same screen rectangle!)
+      reader.open(picked);
+      reader.setOpacity(0);
+      const fade = { v: 0 };
+      await awaitAnim(gsap.to(fade, { v: 1, duration: 0.26, onUpdate: () => reader.setOpacity(fade.v) }));
+      removeAnimSheet();
+
+      sm.set(STATES.READING);
+      syncHud();
+    } finally {
+      inSequence = false;
+    }
+  }
+
+  async function handleReturn(entry) {
+    if (inSequence || !sm.is(STATES.READING)) return;
+    const target = entry ?? currentEntry;
+    if (!target) return;
+    inSequence = true;
+    try {
+      sm.set(STATES.RETURNING);
+      syncHud();
+
+      if (prefersReducedMotion()) {
+        reader.close();
+        notes.settle(target.id, target.rest);
+        await awaitAnim(jar.closeLid());
+      } else {
+        const matched = getMatchedSheetPose();
+        const pageCanvas = await renderPage(target);
+        removeAnimSheet();
+        animSheet = createSheet(pageCanvas, { segX: 28, segY: 38 });
+        animSheet.setFold(0);
+        animSheet.mesh.position.copy(matched.sheetPos);
+        animSheet.mesh.rotation.copy(matched.sheetRot);
+        animSheet.mesh.scale.setScalar(matched.sheetScale);
+        scene.add(animSheet.mesh);
+
+        const fade = { v: 1 };
+        await awaitAnim(gsap.to(fade, { v: 0, duration: 0.24, onUpdate: () => reader.setOpacity(fade.v) }));
+        reader.close();
+
+        const camBack = tweenCamera(basePose.position, basePose.target, 0.78);
+        sound.play('paper_fold', 0.35);
+        const fold = { t: 0 };
+        const tl = gsap.timeline();
+        tl.to(fold, { t: 1, duration: 0.9, ease: 'power1.inOut', onUpdate: () => animSheet?.setFold(fold.t) }, 0);
+        tl.to(animSheet.mesh.scale, { x: 0.32, y: 0.32, z: 0.32, duration: 0.8, ease: 'power2.inOut' }, 0.25);
+        tl.add(tweenArc(
+          animSheet.mesh,
+          matched.sheetPos.clone(),
+          new THREE.Vector3(0, 2.65, 0.9),
+          new THREE.Vector3(0, jar.mouth.y + 0.08, 0),
+          0.95,
+        ), 0.3);
+        await Promise.all([camBack, awaitAnim(tl)]);
+
+        removeAnimSheet();
+        sound.play('paper_settle');
+        if (target.rest) notes.settle(target.id, target.rest);
+        else {
+          const rest = await notes.drop(target.id, { startPos: { x: 0, y: jar.mouth.y - 0.04, z: 0 } });
+          if (!isDemoMode) await journal.saveRest(target.id, rest);
+        }
+
+        // Screw lid back on from the sill
+        sound.play('lid_close');
+        await awaitAnim(jar.closeLid());
+      }
+
+      bus.emit(EVENTS.NOTE_RETURNED, target);
+      currentEntry = null;
+      sm.set(STATES.IDLE);
+      inPaperView = false;
+      syncHud();
+    } finally {
+      inSequence = false;
+    }
+  }
+
+  // ---- Pointer parallax & Raycaster hover/tap (jar -> take one out, paper/pencil -> write!) ----
+  function onPointerMove(e) {
+    const w = window.innerWidth || 1;
+    const h = window.innerHeight || 1;
+    pointerX = (e.clientX / w) * 2 - 1;
+    pointerY = -(e.clientY / h) * 2 + 1;
+
+    if (!sm.is(STATES.IDLE) || inSequence) return;
+    raycaster.setFromCamera(new THREE.Vector2(pointerX, pointerY), camera);
+
+    const hitPaper = Boolean(idleSheet?.mesh?.visible && raycaster.intersectObject(idleSheet.mesh, true).length > 0);
+    const hitSparePaper = Boolean(environment?.sparePaper?.visible && raycaster.intersectObject(environment.sparePaper, true).length > 0);
+    const hitPencil = Boolean(environment?.pencil && raycaster.intersectObject(environment.pencil, true).length > 0);
+    const hitLantern = Boolean(environment?.lantern && raycaster.intersectObject(environment.lantern, true).length > 0);
+    const hitJar = raycaster.intersectObject(jar.wobblePivot, true).length > 0;
+
+    canvas.style.cursor = (hitPaper || hitSparePaper || hitPencil || hitLantern || hitJar) ? 'pointer' : 'default';
+    if (hitJar && !wasHoveringJar && performance.now() - lastHoverAt > 850) {
+      lastHoverAt = performance.now();
+      jar.bump(0.32);
+    }
+    wasHoveringJar = hitJar;
+  }
+
+  let downX = 0;
+  let downY = 0;
+  let downT = 0;
+  function onPointerDown(e) {
+    downX = e.clientX;
+    downY = e.clientY;
+    downT = performance.now();
+  }
+  function onPointerUp(e) {
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 10 || performance.now() - downT > 420) return;
+    if (!sm.is(STATES.IDLE) || inSequence) return;
+    const rect = canvas.getBoundingClientRect();
+    pointerNdc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointerNdc, camera);
+
+    // Paper sheet, spare paper, or yellow pencil -> open writer (paper lifts & camera zooms cleanly!)
+    if (idleSheet?.mesh?.visible && raycaster.intersectObject(idleSheet.mesh, true).length > 0) {
+      void handleOpenEditor();
+      return;
+    }
+    if (environment?.sparePaper?.visible && raycaster.intersectObject(environment.sparePaper, true).length > 0) {
+      void handleOpenEditor();
+      return;
+    }
+    if (environment?.pencil && raycaster.intersectObject(environment.pencil, true).length > 0) {
+      void handleOpenEditor();
+      return;
+    }
+
+    // Ceramic lattice lamp -> smoothly toggle on / off
+    if (environment?.lantern && raycaster.intersectObject(environment.lantern, true).length > 0) {
+      const next = !lighting.isLanternOn();
+      lighting.setLanternOn(next);
+      sound.play('glass_clink', 0.16);
+      return;
+    }
+
+    // Jar -> take one note out (or gentle clink/toast if empty)
+    if (raycaster.intersectObject(jar.wobblePivot, true).length > 0) {
+      if (sealedCount > 0) {
+        void handlePick();
+      } else {
+        sound.play('glass_clink', 0.42);
+        jar.bump(0.85);
+        hud.toast('The jar is empty');
+      }
+    }
+  }
+
+  window.addEventListener('pointermove', onPointerMove, { passive: true });
+  canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointerup', onPointerUp);
+
+  function update(dt) {
+    const reduced = prefersReducedMotion();
+    const damp = 1 - Math.exp(-dt * 3.8);
+    smoothPX += (pointerX - smoothPX) * damp;
+    smoothPY += (pointerY - smoothPY) * damp;
+
+    // 1–2° subtle pointer camera parallax around the hero pose (ONLY when in hero view!)
+    if (!reduced && !camTweenActive && !inPaperView) {
+      const parallaxX = smoothPX * 0.16;
+      const parallaxY = smoothPY * 0.08;
+      camera.position.set(
+        basePose.position.x + parallaxX,
+        basePose.position.y + parallaxY,
+        basePose.position.z,
+      );
+      camera.lookAt(basePose.target);
+    }
+
+    const flicker = lighting.update(dt, reduced);
+    environment.update(dt, smoothPX, smoothPY, flicker, reduced);
+    jar.update(dt, reduced);
+    notes.update(dt);
+    dust.update(dt, reduced);
+  }
+
+  const isActive = () =>
+    inSequence ||
+    camTweenActive ||
+    notes.isActive?.() ||
+    sm.isTransitioning?.() ||
+    Boolean(lighting.isLanternTransitioning?.()) ||
+    Boolean(jar.isLidOpen);
+
+  return {
+    state: sm,
+    dust,
+    isActive,
+    resize: () => applyHeroFraming(true),
+    update,
+    setBasePose(pos, target) {
+      basePose.position.copy(pos);
+      basePose.target.copy(target);
+      camera.position.copy(pos);
+      camera.lookAt(target);
+    },
+    getMatchedSheetPose,
+    getBasePose: () => basePose,
+    async start() {
+      await journal.init?.();
+      await jar.tagReadyPromise;
+
+      if (isDemoMode) {
+        demoEntries = notes.buildDemoEntries(flags.demo);
+        notes.restore(demoEntries);
+        jar.setYear(new Date().getFullYear());
+      } else {
+        const sealed = await journal.getSealedEntries();
+        notes.restore(sealed);
+      }
+
+      await refreshMeta();
+      await syncIdleSheetVisibility();
+      sm.set(STATES.IDLE);
+      syncHud();
+    },
+    pick: handlePick,
+    openEditor: handleOpenEditor,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      window.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointerup', onPointerUp);
+      if (idleSheet) {
+        scene.remove(idleSheet.mesh);
+        idleSheet.dispose?.();
+        idleSheet = null;
+      }
+      removeAnimSheet();
+      dust.dispose();
+      editor.dispose();
+      reader.dispose();
+      hud.dispose();
+    },
+  };
+}

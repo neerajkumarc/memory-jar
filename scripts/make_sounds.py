@@ -70,3 +70,18 @@ t = np.arange(n) / SR
 clink = sum(amp * np.sin(2 * np.pi * f * t) * np.exp(-t * d)
             for f, amp, d in [(1180, 0.5, 11), (1790, 0.28, 15), (2630, 0.14, 20)])
 save('glass_clink.wav', clink * np.clip(t / 0.004, 0, 1), 0.18)
+
+# Quiet golden-hour room tone (6s seamless crossfaded pink-ish air + faint breeze)
+n = int(SR * 6.0)
+raw = smooth_noise(n, 0.03) * 0.6 + smooth_noise(n, 0.008) * 0.9
+# Subtle slow air swell
+t = np.arange(n) / SR
+swell = 0.78 + 0.22 * np.sin(2 * np.pi * t / 6.0)
+sig = raw * swell
+# Crossfade ends for seamless looping
+xf = int(SR * 0.8)
+fade_in = np.linspace(0, 1, xf)
+fade_out = np.linspace(1, 0, xf)
+loop = sig[:-xf].copy()
+loop[:xf] = sig[:xf] * fade_in + sig[-xf:] * fade_out
+save('room_tone.wav', loop, 0.07)

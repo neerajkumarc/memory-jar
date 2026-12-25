@@ -1,4 +1,291 @@
-/** STUB Phase 0 — Agent E replaces this file. */
-export function createHud() {
-  return { setState() {}, toast() {}, dispose() {} };
+import { STATES } from '../core/contracts.js';
+
+const ICON_SOUND_ON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>`;
+const ICON_SOUND_OFF = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4V5z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>`;
+const ICON_SETTINGS = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
+
+/**
+ * Create the calm minimal HUD around the jar.
+ * @param {{
+ *   root: HTMLElement,
+ *   onPick?: () => void,
+ *   onWrite?: () => void,
+ *   onSeal?: () => void,
+ *   onDiscard?: () => void,
+ *   onMute?: (muted: boolean) => void,
+ *   onExport?: () => void,
+ *   onImport?: (file: File) => void,
+ * }} opts
+ */
+export function createHud({ root, onPick, onWrite, onMute, onExport, onImport }) {
+  let currentState = STATES.BOOT;
+  let muted = false;
+  let menuOpen = false;
+  let toastTimer = null;
+
+  const container = document.createElement('div');
+  container.className = 'mj-hud';
+
+  // Top-right minimal icon buttons
+  const topRight = document.createElement('div');
+  topRight.className = 'mj-hud-top-right';
+
+  const muteBtn = document.createElement('button');
+  muteBtn.type = 'button';
+  muteBtn.className = 'mj-icon-btn';
+  muteBtn.setAttribute('aria-label', 'Mute sound');
+  muteBtn.setAttribute('aria-pressed', 'false');
+  muteBtn.innerHTML = ICON_SOUND_ON;
+
+  const settingsBtn = document.createElement('button');
+  settingsBtn.type = 'button';
+  settingsBtn.className = 'mj-icon-btn';
+  settingsBtn.setAttribute('aria-label', 'Settings');
+  settingsBtn.setAttribute('aria-expanded', 'false');
+  settingsBtn.setAttribute('aria-haspopup', 'menu');
+  settingsBtn.innerHTML = ICON_SETTINGS;
+
+  const popover = document.createElement('div');
+  popover.className = 'mj-popover';
+  popover.setAttribute('role', 'menu');
+  popover.hidden = true;
+
+  const countLabel = document.createElement('div');
+  countLabel.className = 'mj-popover-meta';
+  countLabel.textContent = 'The jar is empty';
+
+  const divider = document.createElement('div');
+  divider.className = 'mj-popover-divider';
+
+  const exportBtn = document.createElement('button');
+  exportBtn.type = 'button';
+  exportBtn.className = 'mj-popover-item';
+  exportBtn.setAttribute('role', 'menuitem');
+  exportBtn.textContent = 'Export backup';
+
+  const importBtn = document.createElement('button');
+  importBtn.type = 'button';
+  importBtn.className = 'mj-popover-item';
+  importBtn.setAttribute('role', 'menuitem');
+  importBtn.textContent = 'Import backup';
+
+  const importInput = document.createElement('input');
+  importInput.type = 'file';
+  importInput.accept = 'application/json,.json';
+  importInput.hidden = true;
+
+  popover.appendChild(countLabel);
+  popover.appendChild(divider);
+  popover.appendChild(exportBtn);
+  popover.appendChild(importBtn);
+  popover.appendChild(importInput);
+
+  topRight.appendChild(muteBtn);
+  topRight.appendChild(settingsBtn);
+  topRight.appendChild(popover);
+
+  // Bottom bar (visible in IDLE only)
+  const bottomBar = document.createElement('div');
+  bottomBar.className = 'mj-hud-bottom';
+  bottomBar.hidden = true;
+
+  const pickWrap = document.createElement('div');
+  pickWrap.className = 'mj-hud-action-wrap';
+
+  const pickBtn = document.createElement('button');
+  pickBtn.type = 'button';
+  pickBtn.className = 'mj-btn mj-btn-secondary';
+  pickBtn.textContent = 'Take one out';
+
+  const pickHint = document.createElement('span');
+  pickHint.className = 'mj-hud-hint';
+  pickHint.textContent = 'The jar is empty';
+  pickHint.hidden = true;
+
+  pickWrap.appendChild(pickBtn);
+  pickWrap.appendChild(pickHint);
+
+  const writeWrap = document.createElement('div');
+  writeWrap.className = 'mj-hud-action-wrap';
+
+  const writeBtn = document.createElement('button');
+  writeBtn.type = 'button';
+  writeBtn.className = 'mj-btn mj-btn-primary';
+  writeBtn.textContent = "Write today's note";
+
+  const doneTodayLabel = document.createElement('span');
+  doneTodayLabel.className = 'mj-hud-done';
+  doneTodayLabel.textContent = 'Come back tomorrow';
+  doneTodayLabel.hidden = true;
+
+  writeWrap.appendChild(writeBtn);
+  writeWrap.appendChild(doneTodayLabel);
+
+  bottomBar.appendChild(pickWrap);
+  bottomBar.appendChild(writeWrap);
+
+  // Quiet toast pill
+  const toastEl = document.createElement('div');
+  toastEl.className = 'mj-toast';
+  toastEl.setAttribute('role', 'status');
+  toastEl.setAttribute('aria-live', 'polite');
+  toastEl.hidden = true;
+
+  container.appendChild(topRight);
+  container.appendChild(bottomBar);
+  container.appendChild(toastEl);
+  root.appendChild(container);
+
+  function setMenuOpen(open) {
+    menuOpen = Boolean(open);
+    popover.hidden = !menuOpen;
+    settingsBtn.setAttribute('aria-expanded', String(menuOpen));
+  }
+
+  function syncMuteIcon() {
+    muteBtn.innerHTML = muted ? ICON_SOUND_OFF : ICON_SOUND_ON;
+    muteBtn.setAttribute('aria-pressed', String(muted));
+    muteBtn.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
+  }
+
+  function handleDocClick(e) {
+    if (!menuOpen) return;
+    if (!topRight.contains(e.target)) {
+      setMenuOpen(false);
+    }
+  }
+
+  function handleDocKeydown(e) {
+    if (e.key === 'Escape' && menuOpen) {
+      setMenuOpen(false);
+      settingsBtn.focus();
+    }
+  }
+
+  muteBtn.addEventListener('click', () => {
+    muted = !muted;
+    syncMuteIcon();
+    onMute?.(muted);
+  });
+
+  settingsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setMenuOpen(!menuOpen);
+  });
+
+  exportBtn.addEventListener('click', () => {
+    setMenuOpen(false);
+    onExport?.();
+  });
+
+  importBtn.addEventListener('click', () => {
+    importInput.click();
+  });
+
+  importInput.addEventListener('change', () => {
+    const file = importInput.files?.[0];
+    importInput.value = '';
+    setMenuOpen(false);
+    if (file) onImport?.(file);
+  });
+
+  pickBtn.addEventListener('click', () => {
+    if (pickBtn.disabled) return;
+    onPick?.();
+  });
+
+  writeBtn.addEventListener('click', () => {
+    onWrite?.();
+  });
+
+  document.addEventListener('click', handleDocClick);
+  document.addEventListener('keydown', handleDocKeydown);
+
+  /**
+   * Update HUD visibility and labels for the current state machine state.
+   * @param {string} state
+   * @param {{
+   *   sealedCount?: number,
+   *   hasSealedToday?: boolean,
+   *   hasActiveDraft?: boolean,
+   *   muted?: boolean,
+   * }} [ctx]
+   */
+  function setState(state, ctx = {}) {
+    currentState = state;
+    if (typeof ctx.muted === 'boolean') {
+      muted = ctx.muted;
+      syncMuteIcon();
+    }
+
+    const sealedCount = Math.max(0, Number(ctx.sealedCount ?? 0));
+    const hasSealedToday = Boolean(ctx.hasSealedToday);
+    const hasActiveDraft = Boolean(ctx.hasActiveDraft);
+
+    if (sealedCount === 0) {
+      countLabel.textContent = 'The jar is empty';
+    } else if (sealedCount === 1) {
+      countLabel.textContent = '1 folded note';
+    } else {
+      countLabel.textContent = `${sealedCount} folded notes`;
+    }
+
+    const isIdle = currentState === STATES.IDLE;
+    bottomBar.hidden = !isIdle;
+
+    if (isIdle) {
+      const empty = sealedCount === 0;
+      pickBtn.disabled = empty;
+      pickBtn.setAttribute('aria-disabled', String(empty));
+      pickBtn.title = empty ? 'The jar is empty' : 'Take a random note out of the jar';
+      pickHint.hidden = !empty;
+
+      if (hasActiveDraft) {
+        writeBtn.hidden = false;
+        writeBtn.textContent = 'Continue draft';
+        doneTodayLabel.hidden = true;
+      } else if (hasSealedToday) {
+        writeBtn.hidden = true;
+        doneTodayLabel.hidden = false;
+      } else {
+        writeBtn.hidden = false;
+        writeBtn.textContent = "Write today's note";
+        doneTodayLabel.hidden = true;
+      }
+    } else {
+      setMenuOpen(false);
+    }
+  }
+
+  /** @param {string} msg */
+  function toast(msg) {
+    if (toastTimer !== null) {
+      window.clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    toastEl.textContent = String(msg ?? '');
+    toastEl.hidden = false;
+    toastEl.classList.add('is-visible');
+
+    toastTimer = window.setTimeout(() => {
+      toastEl.classList.remove('is-visible');
+      window.setTimeout(() => {
+        if (!toastEl.classList.contains('is-visible')) toastEl.hidden = true;
+      }, 220);
+      toastTimer = null;
+    }, 3200);
+  }
+
+  function dispose() {
+    if (toastTimer !== null) window.clearTimeout(toastTimer);
+    document.removeEventListener('click', handleDocClick);
+    document.removeEventListener('keydown', handleDocKeydown);
+    container.remove();
+  }
+
+  return {
+    setState,
+    toast,
+    dispose,
+  };
 }

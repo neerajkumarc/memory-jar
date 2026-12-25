@@ -30,7 +30,7 @@ html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #231d17;
+  background: #e6d6c3;
   color: var(--ink);
   font-family: var(--serif);
   -webkit-font-smoothing: antialiased;
@@ -44,6 +44,12 @@ html, body {
   height: 100%;
   display: block;
   touch-action: none;
+  opacity: 0;
+  transition: opacity 520ms ease;
+}
+
+#stage.is-ready {
+  opacity: 1;
 }
 
 #ui-root {

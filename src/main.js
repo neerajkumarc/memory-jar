@@ -145,34 +145,42 @@ async function boot() {
 
   function onActivity() {
     lastPointerAt = performance.now();
-    if (!document.hidden && running && idleTimer) {
-      clearTimeout(idleTimer);
-      idleTimer = 0;
-      clock.getDelta();
-      rafId = requestAnimationFrame(frame);
+    if (!document.hidden && running) {
+      if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = 0;
+      }
+      // Restart loop even when it was completely stopped (READING/WRITING pause or reduced motion)
+      if (!rafId) {
+        clock.getDelta();
+        rafId = requestAnimationFrame(frame);
+      }
     }
   }
 
   function scheduleNext(fast) {
     if (!running || document.hidden) return;
     if (currentQuality === 'low') {
+      if (idleTimer) clearTimeout(idleTimer);
       idleTimer = window.setTimeout(() => {
         idleTimer = 0;
-        if (running && !document.hidden) rafId = requestAnimationFrame(frame);
+        if (running && !document.hidden && !rafId) rafId = requestAnimationFrame(frame);
       }, fast ? LOW_FRAME_MS : IDLE_FRAME_MS);
       return;
     }
     if (fast) {
-      rafId = requestAnimationFrame(frame);
+      if (!rafId) rafId = requestAnimationFrame(frame);
     } else {
+      if (idleTimer) clearTimeout(idleTimer);
       idleTimer = window.setTimeout(() => {
         idleTimer = 0;
-        if (running && !document.hidden) rafId = requestAnimationFrame(frame);
+        if (running && !document.hidden && !rafId) rafId = requestAnimationFrame(frame);
       }, IDLE_FRAME_MS);
     }
   }
 
   function frame() {
+    rafId = 0;
     if (!running || document.hidden) return;
     const state = animation.state.get();
     const activeAnim = Boolean(animation.isActive?.());
@@ -241,7 +249,7 @@ async function boot() {
       running = true;
       lastPointerAt = performance.now();
       clock.getDelta();
-      rafId = requestAnimationFrame(frame);
+      if (!rafId) rafId = requestAnimationFrame(frame);
     }
   }
 
@@ -273,7 +281,7 @@ async function boot() {
     if (running) {
       lastPointerAt = performance.now();
       clock.getDelta();
-      rafId = requestAnimationFrame(frame);
+      if (!rafId) rafId = requestAnimationFrame(frame);
     }
   }
 

@@ -33,7 +33,7 @@ export function createRenderer(canvas) {
 
   // Bake shadows statically — only re-render when the lid opens/closes or a note drops!
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
 

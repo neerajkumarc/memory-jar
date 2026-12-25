@@ -662,10 +662,6 @@ export function createEnvironment(scene, renderer, loadingManager) {
   outdoorTex.colorSpace = THREE.SRGBColorSpace;
   outdoorTex.anisotropy = maxAniso;
 
-  const lakePhotoTex = loader.load('/assets/env/polaroid_lake.jpg');
-  lakePhotoTex.colorSpace = THREE.SRGBColorSpace;
-  lakePhotoTex.anisotropy = maxAniso;
-
   // ---- 1) Light Oak Windowsill Desk (top strictly at y = 0) ----
   const deskW = 14.0;
   const deskD = 4.2;
@@ -699,7 +695,8 @@ export function createEnvironment(scene, renderer, loadingManager) {
   group.add(desk);
 
   // Under-desk oak apron / drawer face + thin vertical seam + matte black knob
-  const drawerDiff = cfgTex(loader.load('/assets/wood/light_oak_diff_1k.jpg'), 2.0, 1.5, maxAniso, true, 0);
+  const drawerDiff = cfgTex(oakDiff.clone(), 2.0, 1.5, maxAniso, true, 0);
+  drawerDiff.needsUpdate = true;
   const drawerMat = new THREE.MeshStandardMaterial({
     color: 0xdcc3a4,
     map: drawerDiff,
@@ -1203,7 +1200,7 @@ export function createEnvironment(scene, renderer, loadingManager) {
     [
       shadowTex, plaster.colorMap, plaster.roughnessMap,
       oakDiff, oakNor, oakRough, oakAo, drawerDiff,
-      outdoorTex, lakePhotoTex, skyTex,
+      outdoorTex, skyTex,
       potTex.colorMap, potTex.roughnessMap,
       pagesTex, latticeTex, pencil.cedarTex, extraPaperTex,
     ].forEach((t) => t?.dispose?.());

@@ -132,16 +132,18 @@ async function boot() {
     const state = animation.state.get();
     const activeAnim = Boolean(animation.isActive?.());
     // Pause GPU completely ONLY after the paper-rise/unfold animation settles and HTML overlay covers the screen!
+    // Fully stop scheduling until bus 'state:change' or user activity wakes us back up.
     if (!activeAnim && (state === 'WRITING' || state === 'READING')) {
-      scheduleNext(false);
       return;
     }
 
     const dt = Math.min(clock.getDelta(), 0.08);
     const pointerHot = performance.now() - lastPointerAt < ACTIVE_WINDOW_MS;
 
-    // Only re-render shadow map when objects are actually moving!
-    if (activeAnim) rendererCtrl.requestShadowUpdate();
+    // Only re-render shadow map when shadow-casting objects are actually moving!
+    if (animation.needsShadowUpdate ? animation.needsShadowUpdate() : activeAnim) {
+      rendererCtrl.requestShadowUpdate();
+    }
 
     animation.update(dt);
     post.render(dt);
@@ -182,11 +184,33 @@ async function boot() {
     onActivity();
   }
 
+  function onContextLost(e) {
+    e.preventDefault();
+    running = false;
+    if (rafId) cancelAnimationFrame(rafId);
+    if (idleTimer) clearTimeout(idleTimer);
+    rafId = 0;
+    idleTimer = 0;
+  }
+
+  function onContextRestored() {
+    rendererCtrl.requestShadowUpdate();
+    if (jar.refreshTag) jar.refreshTag();
+    running = !document.hidden;
+    if (running) {
+      lastPointerAt = performance.now();
+      clock.getDelta();
+      rafId = requestAnimationFrame(frame);
+    }
+  }
+
   const wakeEvents = ['pointermove', 'pointerdown', 'touchstart', 'keydown', 'wheel'];
   for (const evt of wakeEvents) window.addEventListener(evt, onActivity, { passive: true });
   bus.on('state:change', onActivity);
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener('resize', onResize);
+  renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+  renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
 
   if (!document.hidden) {
     clock.getDelta();
@@ -239,6 +263,8 @@ async function boot() {
     for (const evt of wakeEvents) window.removeEventListener(evt, onActivity);
     document.removeEventListener('visibilitychange', onVisibilityChange);
     window.removeEventListener('resize', onResize);
+    renderer.domElement.removeEventListener('webglcontextlost', onContextLost, false);
+    renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored, false);
     debugHandles?.gui?.destroy?.();
     debugHandles?.badge?.remove?.();
     animation.dispose();

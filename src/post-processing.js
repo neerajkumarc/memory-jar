@@ -97,30 +97,32 @@ export function createPostProcessing(renderer, scene, camera) {
   const renderPass = new RenderPass(scene, camera);
   composer.addPass(renderPass);
 
-  // Subtle AO (disabled on med/low tiers to stay 60fps on phones and avoid glass halos)
-  const gtaoPass = new GTAOPass(scene, camera, width, height);
-  gtaoPass.output = GTAOPass.OUTPUT.Default;
-  gtaoPass.blendIntensity = 0.28;
-  gtaoPass.updateGtaoMaterial({
-    radius: 0.22,
-    distanceExponent: 1.8,
-    thickness: 0.4,
-    scale: 1.0,
-    samples: 10,
-  });
-  // Keep GTAO off by default when transmission glass halos occur; enableable via ?debug
-  gtaoPass.enabled = false;
-  composer.addPass(gtaoPass);
+  const isDebug = typeof window !== 'undefined'
+    && new URLSearchParams(window.location.search).has('debug');
 
-  // Very gentle BokehPass (off by default since outdoor plate already has natural photographic bokeh
-  // and glass refraction halos are avoided; toggleable in ?debug)
-  const bokehPass = new BokehPass(scene, camera, {
-    focus: 4.5,
-    aperture: 0.00025,
-    maxblur: 0.004,
-  });
-  bokehPass.enabled = false;
-  composer.addPass(bokehPass);
+  // Subtle AO & Bokeh: only allocate full-res passes in ?debug mode (they start disabled)
+  const gtaoPass = isDebug ? new GTAOPass(scene, camera, width, height) : { enabled: false, setSize() {}, dispose() {} };
+  if (isDebug) {
+    gtaoPass.output = GTAOPass.OUTPUT.Default;
+    gtaoPass.blendIntensity = 0.28;
+    gtaoPass.updateGtaoMaterial({
+      radius: 0.22,
+      distanceExponent: 1.8,
+      thickness: 0.4,
+      scale: 1.0,
+      samples: 10,
+    });
+    gtaoPass.enabled = false;
+    composer.addPass(gtaoPass);
+  }
+
+  const bokehPass = isDebug
+    ? new BokehPass(scene, camera, { focus: 4.5, aperture: 0.00025, maxblur: 0.004 })
+    : { enabled: false, dispose() {} };
+  if (isDebug) {
+    bokehPass.enabled = false;
+    composer.addPass(bokehPass);
+  }
 
   // Quarter-res high-threshold bloom: softer glow at 4x less GPU fill cost!
   const bloomPass = new UnrealBloomPass(
@@ -169,7 +171,7 @@ export function createPostProcessing(renderer, scene, camera) {
     const sh = Math.max(1, h);
     composer.setPixelRatio(renderer.getPixelRatio());
     composer.setSize(sw, sh);
-    gtaoPass.setSize(sw, sh);
+    gtaoPass.setSize?.(sw, sh);
     bloomPass.resolution.set(Math.max(1, Math.floor(sw * 0.25)), Math.max(1, Math.floor(sh * 0.25)));
     if (smaaPass.enabled) smaaPass.setSize(sw, sh);
   }

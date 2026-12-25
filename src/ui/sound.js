@@ -95,6 +95,16 @@ function bindUnlockListeners() {
   window.addEventListener('touchstart', ensureUnlocked, { passive: true });
 }
 
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (ambientAudio && !ambientAudio.paused) ambientAudio.pause();
+    } else {
+      startRoomToneIfAllowed();
+    }
+  });
+}
+
 bindUnlockListeners();
 
 /**

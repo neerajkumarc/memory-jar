@@ -722,6 +722,7 @@ export function createAnimationSystem(ctx) {
         animSheet.mesh.position.copy(packet.position);
         animSheet.mesh.rotation.copy(packet.rotation);
         packet.removeFromParent();
+        if (packet.material && !Array.isArray(packet.material)) packet.material.dispose();
       } else {
         animSheet.mesh.position.set(0, jar.mouth.y + 0.4, 0.2);
       }
@@ -818,6 +819,8 @@ export function createAnimationSystem(ctx) {
   }
 
   // ---- Pointer parallax & Raycaster hover/tap (jar -> take one out, paper/pencil -> write!) ----
+  const hoverNdc = new THREE.Vector2();
+  let lastHoverRaycastAt = 0;
   function onPointerMove(e) {
     const w = window.innerWidth || 1;
     const h = window.innerHeight || 1;
@@ -825,7 +828,12 @@ export function createAnimationSystem(ctx) {
     pointerY = -(e.clientY / h) * 2 + 1;
 
     if (!sm.is(STATES.IDLE) || inSequence) return;
-    raycaster.setFromCamera(new THREE.Vector2(pointerX, pointerY), camera);
+    const now = performance.now();
+    if (now - lastHoverRaycastAt < 45) return;
+    lastHoverRaycastAt = now;
+
+    hoverNdc.set(pointerX, pointerY);
+    raycaster.setFromCamera(hoverNdc, camera);
 
     const hitPaper = Boolean(idleSheet?.mesh?.visible && raycaster.intersectObject(idleSheet.mesh, true).length > 0);
     const hitSparePaper = Boolean(environment?.sparePaper?.visible && raycaster.intersectObject(environment.sparePaper, true).length > 0);
@@ -924,14 +932,19 @@ export function createAnimationSystem(ctx) {
     camTweenActive ||
     notes.isActive?.() ||
     sm.isTransitioning?.() ||
-    Boolean(lighting.isLanternTransitioning?.()) ||
-    Boolean(jar.isLidOpen);
+    Boolean(lighting.isLanternTransitioning?.());
+
+  const needsShadowUpdate = () =>
+    inSequence ||
+    notes.isActive?.() ||
+    sm.isTransitioning?.();
 
   return {
     state: sm,
     dust,
     isActive,
-    resize: () => applyHeroFraming(true),
+    needsShadowUpdate,
+    resize: () => { if (!inPaperView) applyHeroFraming(true); },
     update,
     setBasePose(pos, target) {
       basePose.position.copy(pos);

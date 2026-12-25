@@ -15,7 +15,7 @@ export function createRenderer(canvas) {
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: true,
+    antialias: false, // EffectComposer renders to an offscreen target + SMAAPass
     alpha: false,
     powerPreference: 'default', // lets macOS/laptops stay on low-power integrated GPU instead of spinning up dGPU
   });

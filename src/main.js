@@ -131,6 +131,12 @@ async function boot() {
   post.render(0.016);
   markLoaded();
 
+  let perfOverlay = null;
+  if (import.meta.env.DEV) {
+    const { createPerfOverlay } = await import('./core/perfOverlay.js');
+    perfOverlay = createPerfOverlay(renderer);
+  }
+
   // Ultra-cool adaptive render loop:
   // - 0 fps when tab is hidden OR HTML editor/reader covers the screen
   // - 60 fps while animating, unscrewing lid, dropping notes, or moving pointer
@@ -204,11 +210,13 @@ async function boot() {
     }
 
     animation.update(dt);
+    perfOverlay?.beginFrame();
     post.render(dt);
+    const frameMs = performance.now() - t0;
+    perfOverlay?.endFrame(frameMs);
 
     // Dynamic resolution scaling with hysteresis (only during active rendering)
     if (activeAnim || pointerHot) {
-      const frameMs = performance.now() - t0;
       if (frameMs > 36) {
         slowFrames++;
         fastFrames = 0;
@@ -352,6 +360,7 @@ async function boot() {
     renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored, false);
     debugHandles?.gui?.destroy?.();
     debugHandles?.badge?.remove?.();
+    perfOverlay?.dispose?.();
     animation.dispose();
     notes.dispose();
     physics.dispose();

@@ -1,22 +1,8 @@
 import { EVENTS } from '../core/contracts.js';
-import {
-  buildBackupZip,
-  parseAndValidateBackup,
-} from './backup.js';
 import { todayKey as resolveTodayKey } from '../core/debug.js';
-import {
-  DB_NAME,
-  SEED_DB_NAME,
-  openDB,
-  getEntry,
-  putEntry,
-  deleteEntry,
-  getAllEntries,
-  getEntriesByDate,
-  getMeta,
-  setMeta,
-  clearAll,
-} from './db.js';
+import { DB_NAME, SEED_DB_NAME } from './db.js';
+import { getStorage } from './storage.js';
+import { parseAndValidateBackup } from './backup.js';
 
 /** @typedef {import('../core/contracts.js').Entry} Entry */
 /** @typedef {import('../core/contracts.js').Rest} Rest */
@@ -204,43 +190,6 @@ function randomIndex(max) {
  * @param {Entry} entry
  * @returns {Entry}
  */
-const MUTED_STORAGE_KEY = 'memory-jar:muted';
-const QUALITY_STORAGE_KEY = 'memory-jar:quality';
-
-function readSettings() {
-  if (typeof window === 'undefined' || !window.localStorage) return {};
-  /** @type {Record<string, any>} */
-  const out = {};
-  try {
-    const mutedRaw = window.localStorage.getItem(MUTED_STORAGE_KEY);
-    if (mutedRaw === '1' || mutedRaw === '0') {
-      out.muted = mutedRaw === '1';
-    }
-    const qualityRaw = window.localStorage.getItem(QUALITY_STORAGE_KEY);
-    if (qualityRaw === 'auto' || qualityRaw === 'high' || qualityRaw === 'low') {
-      out.quality = qualityRaw;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return out;
-}
-
-function applyImportedSettings(settings) {
-  if (!settings || typeof settings !== 'object') return;
-  if (typeof window === 'undefined' || !window.localStorage) return;
-  try {
-    if (typeof settings.muted === 'boolean') {
-      window.localStorage.setItem(MUTED_STORAGE_KEY, settings.muted ? '1' : '0');
-    }
-    if (settings.quality === 'auto' || settings.quality === 'high' || settings.quality === 'low') {
-      window.localStorage.setItem(QUALITY_STORAGE_KEY, settings.quality);
-    }
-  } catch {
-    // ignore storage errors
-  }
-}
-
 function clonePhoto(p) {
   const out = { blob: p.blob, width: p.width, height: p.height };
   if (typeof p.id === 'string' && p.id) out.id = p.id;
@@ -280,39 +229,34 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
   const seedCount = isSeeded ? Math.floor(Number(seed)) : 0;
   const dbName = isSeeded ? SEED_DB_NAME : DB_NAME;
 
-  /** @type {import('idb').IDBPDatabase | null} */
-  let dbInstance = null;
-  /** @type {Promise<import('idb').IDBPDatabase> | null} */
+  const storage = getStorage({ dbName });
+  /** @type {Promise<any> | null} */
   let initPromise = null;
 
   function currentTodayKey() {
     return resolveTodayKey(dateKey);
   }
 
-  /** @returns {Promise<import('idb').IDBPDatabase>} */
+  /** @returns {Promise<any>} */
   async function init() {
     if (initPromise) return initPromise;
     initPromise = (async () => {
-      const db = await openDB(dbName);
-      dbInstance = db;
+      await storage.init();
 
       if (isSeeded) {
-        const existingEntries = await getAllEntries(db);
-        const storedSeed = await getMeta(db, 'seedCount');
+        const existingEntries = await storage.list();
+        const storedSeed = await storage.getMeta('seedCount');
         if (existingEntries.length === 0 || storedSeed !== seedCount) {
-          await clearAll(db);
+          await storage.clear();
           const fakeEntries = buildSeedEntries(seedCount, currentTodayKey());
-          const tx = db.transaction(['entries', 'meta'], 'readwrite');
-          const entriesStore = tx.objectStore('entries');
           for (const entry of fakeEntries) {
-            entriesStore.put(entry);
+            await storage.save(entry);
           }
-          tx.objectStore('meta').put({ key: 'seedCount', value: seedCount });
-          await tx.done;
+          await storage.setMeta('seedCount', seedCount);
         }
       }
 
-      return db;
+      return storage;
     })();
     return initPromise;
   }
@@ -336,8 +280,8 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
    * @returns {Promise<Entry>}
    */
   async function getDraft(dk) {
-    const db = await init();
-    const matches = await getEntriesByDate(db, dk);
+    await init();
+    const matches = await storage.getByDate(dk);
     const draft = matches.find((e) => e.sealedAt === null);
     return draft ? cloneEntry(draft) : createBlankDraft(dk);
   }
@@ -347,8 +291,8 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
    * @returns {Promise<Entry>}
    */
   async function getActiveDraft() {
-    const db = await init();
-    const all = await getAllEntries(db);
+    await init();
+    const all = await storage.list();
     const unsealed = all
       .filter((e) => e.sealedAt === null)
       .sort((a, b) => {
@@ -364,8 +308,8 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
    * @returns {Promise<Entry | null>}
    */
   async function getStoredDraft() {
-    const db = await init();
-    const all = await getAllEntries(db);
+    await init();
+    const all = await storage.list();
     const unsealed = all
       .filter((e) => e.sealedAt === null)
       .sort((a, b) => {
@@ -380,8 +324,8 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
    * @returns {Promise<boolean>}
    */
   async function hasSealedToday() {
-    const db = await init();
-    const matches = await getEntriesByDate(db, currentTodayKey());
+    await init();
+    const matches = await storage.getByDate(currentTodayKey());
     return matches.some((e) => e.sealedAt !== null);
   }
 
@@ -390,8 +334,8 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
    * @returns {Promise<Entry | null>}
    */
   async function getTodaySealed() {
-    const db = await init();
-    const matches = await getEntriesByDate(db, currentTodayKey());
+    await init();
+    const matches = await storage.getByDate(currentTodayKey());
     const sealed = matches
       .filter((e) => e.sealedAt !== null)
       .sort((a, b) => (b.sealedAt ?? 0) - (a.sealedAt ?? 0));
@@ -409,8 +353,8 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
     if (entry.dateKey !== today) {
       throw new Error('Only today\'s note can be edited');
     }
-    const db = await init();
-    const existing = await getEntry(db, entry.id);
+    await init();
+    const existing = await storage.get(entry.id);
     if (!existing) {
       throw new Error(`Entry not found: ${entry.id}`);
     }
@@ -423,7 +367,7 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
       photos: Array.isArray(entry.photos) ? entry.photos : [],
       sealedAt: existing.sealedAt ?? Date.now(),
     });
-    await putEntry(db, updated);
+    await storage.save(updated);
     bus?.emit?.(EVENTS.DRAFT_SAVED, updated);
     return updated;
   }
@@ -438,51 +382,39 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
     if (entry.sealedAt !== null && entry.sealedAt !== undefined) {
       throw new Error('Cannot edit a sealed note');
     }
-    const db = await init();
-    const existing = await getEntry(db, entry.id);
+    await init();
+    const existing = await storage.get(entry.id);
     if (existing && existing.sealedAt !== null) {
       throw new Error('Cannot edit a sealed note');
     }
     const clean = cloneEntry({ ...entry, sealedAt: null });
-    await putEntry(db, clean);
+    await storage.save(clean);
     bus?.emit?.(EVENTS.DRAFT_SAVED, clean);
     return clean;
   }
 
   /**
-   * Seal a note in a single readwrite IndexedDB transaction.
-   * Silently requests persistent storage after the first seal.
+   * Seal a note via the active storage backend.
+   * Silently requests persistent storage after the first seal on web.
    * @param {string} id
    * @returns {Promise<Entry>}
    */
   async function seal(id) {
-    const db = await init();
-    const tx = db.transaction(['entries', 'meta'], 'readwrite');
-    const entriesStore = tx.objectStore('entries');
-    const metaStore = tx.objectStore('meta');
-
-    const existing = await entriesStore.get(id);
+    await init();
+    const existing = await storage.get(id);
     if (!existing) {
-      await tx.done;
       throw new Error(`Entry not found: ${id}`);
     }
     if (existing.sealedAt !== null) {
-      await tx.done;
       throw new Error('Note is already sealed');
     }
 
     const sealed = cloneEntry({ ...existing, sealedAt: Date.now() });
-    entriesStore.put(sealed);
+    await storage.save(sealed);
 
-    const persistMeta = await metaStore.get('storagePersistRequested');
-    const shouldRequestPersist = !persistMeta?.value;
-    if (shouldRequestPersist) {
-      metaStore.put({ key: 'storagePersistRequested', value: true });
-    }
-
-    await tx.done;
-
-    if (shouldRequestPersist) {
+    const persistMeta = await storage.getMeta('storagePersistRequested');
+    if (!persistMeta) {
+      await storage.setMeta('storagePersistRequested', true);
       navigator.storage?.persist?.().catch(() => {});
     }
 
@@ -498,14 +430,14 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
    */
   async function saveRest(id, rest) {
     if (!id || !rest) return null;
-    const db = await init();
-    const existing = await getEntry(db, id);
+    await init();
+    const existing = await storage.get(id);
     if (!existing) return null;
     const updated = cloneEntry({
       ...existing,
       rest: { p: [...rest.p], q: [...rest.q] },
     });
-    await putEntry(db, updated);
+    await storage.save(updated);
     return updated;
   }
 
@@ -515,12 +447,12 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
    * @returns {Promise<Entry | null>}
    */
   async function pickRandom() {
-    const db = await init();
-    const all = await getAllEntries(db);
+    await init();
+    const all = await storage.list();
     const sealed = all.filter((e) => e.sealedAt !== null);
     if (sealed.length === 0) return null;
 
-    const lastPickedId = await getMeta(db, 'lastPickedId');
+    const lastPickedId = await storage.getMeta('lastPickedId');
     let pool = sealed;
     if (sealed.length >= 2 && lastPickedId) {
       const filtered = sealed.filter((e) => e.id !== lastPickedId);
@@ -528,7 +460,7 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
     }
 
     const chosen = pool[randomIndex(pool.length)];
-    await setMeta(db, 'lastPickedId', chosen.id);
+    await storage.setMeta('lastPickedId', chosen.id);
     const result = cloneEntry(chosen);
     bus?.emit?.(EVENTS.NOTE_PICKED, result);
     return result;
@@ -541,14 +473,13 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
    */
   async function discard(id) {
     if (!id) return false;
-    const db = await init();
-    const existing = await getEntry(db, id);
+    await init();
+    const existing = await storage.get(id);
     if (!existing) return false;
     if (existing.sealedAt !== null) {
       throw new Error('Cannot discard a sealed note');
     }
-    await deleteEntry(db, id);
-    return true;
+    return storage.delete(id);
   }
 
   /**
@@ -556,8 +487,8 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
    * @returns {Promise<Entry[]>}
    */
   async function getSealedEntries() {
-    const db = await init();
-    const all = await getAllEntries(db);
+    await init();
+    const all = await storage.list();
     return all
       .filter((e) => e.sealedAt !== null)
       .sort((a, b) => (a.sealedAt ?? 0) - (b.sealedAt ?? 0))
@@ -569,8 +500,8 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
    * @returns {Promise<number>}
    */
   async function countSealed() {
-    const db = await init();
-    const all = await getAllEntries(db);
+    await init();
+    const all = await storage.list();
     let count = 0;
     for (const e of all) {
       if (e.sealedAt !== null) count += 1;
@@ -583,8 +514,8 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
    * Photo blobs are encoded as base64 data URLs.
    */
   async function exportBackup() {
-    const db = await init();
-    const all = await getAllEntries(db);
+    await init();
+    const all = await storage.list();
     const entries = await Promise.all(
       all.map(async (entry) => {
         const photos = await Promise.all(
@@ -625,9 +556,8 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
    * @returns {Promise<Blob>}
    */
   async function exportBackupZip() {
-    const db = await init();
-    const all = await getAllEntries(db);
-    const zipBytes = await buildBackupZip(all, readSettings());
+    await init();
+    const zipBytes = await storage.export();
     return new Blob([zipBytes], { type: 'application/zip' });
   }
 
@@ -648,14 +578,14 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
 
   /**
    * Parse and validate a backup file (`.zip` v2 or legacy `.json` v1) without writing.
-   * Checks which entry IDs already exist in IndexedDB.
+   * Checks which entry IDs already exist in storage.
    * @param {File | Blob | ArrayBuffer | Uint8Array | string} file
    */
   async function inspectBackupFile(file) {
     if (!file) throw new Error('No file selected');
     const parsed = await parseAndValidateBackup(file);
-    const db = await init();
-    const existing = await getAllEntries(db);
+    await init();
+    const existing = await storage.list();
     const existingIds = new Set(existing.map((e) => e.id));
     const duplicateIds = parsed.entries
       .filter((e) => existingIds.has(e.id))
@@ -674,50 +604,13 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
   }
 
   /**
-   * Write a validated backup inside a single readwrite IndexedDB transaction.
+   * Write a validated backup via the active storage backend.
    * @param {any} parsed
    * @param {{ duplicateStrategy?: 'skip' | 'replace', applySettings?: boolean }} [options]
    */
   async function commitImportedBackup(parsed, { duplicateStrategy = 'replace', applySettings = true } = {}) {
-    if (!parsed || !Array.isArray(parsed.entries)) {
-      throw new Error('Invalid parsed backup');
-    }
-    const db = await init();
-    const tx = db.transaction('entries', 'readwrite');
-    const store = tx.objectStore('entries');
-
-    let added = 0;
-    let replaced = 0;
-    let skipped = 0;
-
-    for (const entry of parsed.entries) {
-      const existing = await store.get(entry.id);
-      if (existing) {
-        if (duplicateStrategy === 'skip') {
-          skipped += 1;
-          continue;
-        }
-        store.put(cloneEntry(entry));
-        replaced += 1;
-      } else {
-        store.put(cloneEntry(entry));
-        added += 1;
-      }
-    }
-    await tx.done;
-
-    if (applySettings && parsed.settings) {
-      applyImportedSettings(parsed.settings);
-    }
-
-    return {
-      added,
-      replaced,
-      skipped,
-      importedCount: added + replaced,
-      warnings: parsed.warnings ?? [],
-      settings: parsed.settings ?? {},
-    };
+    await init();
+    return storage.import(parsed, { duplicateStrategy, applySettings });
   }
 
   /**
@@ -746,10 +639,7 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
   }
 
   function dispose() {
-    if (dbInstance) {
-      dbInstance.close();
-      dbInstance = null;
-    }
+    storage.dispose();
     initPromise = null;
   }
 

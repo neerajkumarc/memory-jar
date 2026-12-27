@@ -44,6 +44,9 @@ function writeMutedPref(muted) {
   } catch {
     // ignore storage errors
   }
+  import('../data/storage.js')
+    .then(({ getStorage }) => getStorage().settings?.set?.(STORAGE_KEY, muted ? '1' : '0'))
+    .catch(() => { /* ignore when storage module unavailable */ });
 }
 
 let unlocked = false;

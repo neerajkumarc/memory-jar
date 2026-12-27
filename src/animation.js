@@ -791,10 +791,17 @@ export function createAnimationSystem(ctx) {
       const wasFromJar = editingFromJar;
       editingFromJar = false;
       if (!isDemoMode && entry) {
-        if (entry.sealedAt === null && ((entry.text ?? '').trim() || entry.photos?.length)) {
-          await journal.saveDraft(entry);
-        } else if (entry.sealedAt !== null && entry.dateKey === journal.todayKey()) {
-          await journal.updateSealedToday(entry);
+        try {
+          if (entry.sealedAt === null && ((entry.text ?? '').trim() || entry.photos?.length)) {
+            await journal.saveDraft(entry);
+          } else if (entry.sealedAt !== null && entry.dateKey === journal.todayKey()) {
+            await journal.updateSealedToday(entry);
+          }
+        } catch (err) {
+          console.error('[animation] save on close failed', err);
+          hud.toast('Could not save your note — your draft is still open. Please try again.');
+          editor.setEnabled(true);
+          return;
         }
       }
       if (wasFromJar && entry) {
@@ -866,7 +873,16 @@ export function createAnimationSystem(ctx) {
     if (inSequence || !sm.is(STATES.WRITING)) return;
     inSequence = true;
     try {
-      if (!isDemoMode && entry?.id) await journal.discard(entry.id);
+      if (!isDemoMode && entry?.id) {
+        try {
+          await journal.discard(entry.id);
+        } catch (err) {
+          console.error('[animation] discard failed', err);
+          hud.toast('Could not discard draft — please try again.');
+          editor.setEnabled(true);
+          return;
+        }
+      }
       editor.close();
       currentEntry = null;
       await refreshMeta();
@@ -910,6 +926,10 @@ export function createAnimationSystem(ctx) {
           syncHud();
         }
         hud.toast('Note updated');
+      } catch (err) {
+        console.error('[animation] update sealed note failed', err);
+        hud.toast('Could not save your note — your draft is still open. Please try again.');
+        editor.setEnabled(true);
       } finally {
         inSequence = false;
       }
@@ -923,8 +943,17 @@ export function createAnimationSystem(ctx) {
 
       let sealed = entry;
       if (!isDemoMode) {
-        if (entry.sealedAt === null) await journal.saveDraft(entry);
-        sealed = await journal.seal(entry.id);
+        try {
+          if (entry.sealedAt === null) await journal.saveDraft(entry);
+          sealed = await journal.seal(entry.id);
+        } catch (err) {
+          console.error('[animation] seal failed', err);
+          sm.set(STATES.WRITING);
+          editor.setEnabled(true);
+          syncHud();
+          hud.toast('Could not save your note — your draft is still open. Please try again.');
+          return;
+        }
       } else {
         sealed = { ...entry, sealedAt: Date.now() };
         demoEntries.push(sealed);

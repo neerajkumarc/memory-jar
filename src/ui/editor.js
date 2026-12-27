@@ -513,7 +513,11 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
       }
     } catch (err) {
       console.warn('[editor] autosave failed', err);
+      statusLine.textContent = 'Could not save your note — your draft is still open.';
+      statusLine.classList.add('is-warn');
+      return false;
     }
+    return true;
   }
 
   function scheduleSave() {

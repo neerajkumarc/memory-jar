@@ -98,6 +98,9 @@ async function boot() {
   function setQualityPref(pref) {
     qualityPref = pref;
     try { window.localStorage.setItem(QUALITY_PREF_KEY, pref); } catch { /* ignore */ }
+    import('./data/storage.js')
+      .then(({ getStorage }) => getStorage().settings?.set?.(QUALITY_PREF_KEY, pref))
+      .catch(() => { /* ignore storage errors */ });
     applyQuality(flags.tier ?? (pref === 'high' || pref === 'low' ? pref : (isMobile || lowCores ? 'med' : 'high')));
   }
 

@@ -52,13 +52,28 @@ for (const f of jsFiles) {
 }
 if (!foundPerf) ok('No perfOverlay / mj-perf-overlay found in dist/');
 
-// 3. Check index.html for external asset URLs
+// 3. Check index.html, JS, and CSS for external runtime asset fetches
 const indexHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
 const extHtmlUrls = [...indexHtml.matchAll(/(?:src|href)=["'](https?:\/\/[^"']+)["']/gi)].map((m) => m[1]);
 if (extHtmlUrls.length > 0) {
   fail(`External URLs found in dist/index.html: ${extHtmlUrls.join(', ')}`);
 } else {
   ok('No external runtime URLs in dist/index.html');
+}
+
+const ignoreHost = /(?:w3\.org|localhost|127\.0\.0\.1|example\.com)/i;
+const extAssetHits = [];
+for (const f of fileSizes.filter((x) => x.path.endsWith('.js') || x.path.endsWith('.css'))) {
+  const content = fs.readFileSync(path.join(distDir, f.path), 'utf8');
+  const fetchMatches = [...content.matchAll(/(?:fetch\s*\(\s*["']|url\s*\(\s*["']?)(https?:\/\/[^"')]+)/gi)];
+  for (const m of fetchMatches) {
+    if (!ignoreHost.test(m[1])) extAssetHits.push(`${f.path}: ${m[1]}`);
+  }
+}
+if (extAssetHits.length > 0) {
+  fail(`External runtime fetches found in dist/assets:\n  ${extAssetHits.join('\n  ')}`);
+} else {
+  ok('No external runtime fetch()/url() calls in dist/assets/*.{js,css}');
 }
 
 // 4. Check capacitor.config.* if present

@@ -325,6 +325,12 @@ async function boot() {
       features.initReminderTapListener?.(() => {
         animation?.openEditor?.();
       });
+      // Hydrate quality preference from @capacitor/preferences on native launch
+      const { getStorage } = await import('./data/storage.js');
+      const savedQ = await getStorage().settings?.get?.(QUALITY_PREF_KEY);
+      if (savedQ === 'auto' || savedQ === 'high' || savedQ === 'low') {
+        setQualityPref(savedQ);
+      }
       if (await features.isAppLockEnabled?.()) {
         const { showLockScreen, hideLockScreen } = await import('./ui/lockScreen.js');
         showLockScreen({

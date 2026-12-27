@@ -119,6 +119,18 @@ if (typeof document !== 'undefined') {
 
 bindUnlockListeners();
 
+// On native launch, hydrate muted preference from @capacitor/preferences so it stays authoritative
+import('../data/storage.js')
+  .then(async ({ isNative, getStorage }) => {
+    if (!isNative()) return;
+    const saved = await getStorage().settings?.get?.(STORAGE_KEY);
+    if (saved === '1' || saved === '0') {
+      muted = saved === '1';
+      if (muted) stopRoomTone();
+    }
+  })
+  .catch(() => {});
+
 /**
  * Play a named CC0 foley sound after first user interaction.
  * Silently swallows autoplay errors.
@@ -181,6 +193,18 @@ export function resumeFromBackground() {
 /** Convenience factory wrapping the singleton player. */
 export function createSound() {
   bindUnlockListeners();
+
+// On native launch, hydrate muted preference from @capacitor/preferences so it stays authoritative
+import('../data/storage.js')
+  .then(async ({ isNative, getStorage }) => {
+    if (!isNative()) return;
+    const saved = await getStorage().settings?.get?.(STORAGE_KEY);
+    if (saved === '1' || saved === '0') {
+      muted = saved === '1';
+      if (muted) stopRoomTone();
+    }
+  })
+  .catch(() => {});
   return {
     play,
     setMuted,

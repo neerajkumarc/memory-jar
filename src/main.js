@@ -69,8 +69,9 @@ async function boot() {
     if (saved === 'auto' || saved === 'high' || saved === 'low') qualityPref = saved;
   } catch { /* ignore storage errors */ }
 
-  const isMobile = typeof window.matchMedia === 'function'
-    && window.matchMedia('(pointer: coarse)').matches;
+  const isMobile = (typeof window.matchMedia === 'function'
+    && window.matchMedia('(pointer: coarse)').matches)
+    || window.innerWidth <= 767;
   const lowCores = typeof navigator.hardwareConcurrency === 'number'
     && navigator.hardwareConcurrency > 0
     && navigator.hardwareConcurrency <= 4;
@@ -78,7 +79,9 @@ async function boot() {
   function resolveTier(pref) {
     if (flags.tier) return flags.tier;
     if (pref === 'high' || pref === 'low') return pref;
-    return isMobile || lowCores ? 'med' : 'high';
+    // Phones default to 'low' (skips 2x glass transmission & bloom, <60 draw calls)
+    if (isMobile) return 'low';
+    return lowCores ? 'med' : 'high';
   }
   let currentQuality = resolveTier(qualityPref);
   let animation = null;
@@ -101,7 +104,7 @@ async function boot() {
     import('./data/storage.js')
       .then(({ getStorage }) => getStorage().settings?.set?.(QUALITY_PREF_KEY, pref))
       .catch(() => { /* ignore storage errors */ });
-    applyQuality(flags.tier ?? (pref === 'high' || pref === 'low' ? pref : (isMobile || lowCores ? 'med' : 'high')));
+    applyQuality(resolveTier(pref));
   }
 
   animation = createAnimationSystem({

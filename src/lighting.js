@@ -54,6 +54,27 @@ function createLanternLatticeMap() {
   return tex;
 }
 
+/** Lightweight radial-gradient sprite texture for fake lantern glow when bloom is disabled (low tier) */
+function createLanternGlowTexture() {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  const cx = size * 0.5;
+  const g = ctx.createRadialGradient(cx, cx, 0, cx, cx, cx);
+  g.addColorStop(0.0, 'rgba(255, 232, 180, 0.85)');
+  g.addColorStop(0.28, 'rgba(255, 182, 92, 0.42)');
+  g.addColorStop(0.62, 'rgba(255, 150, 58, 0.14)');
+  g.addColorStop(1.0, 'rgba(255, 140, 48, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /**
  * Simple deterministic 1D smooth value noise for gentle candle/lantern flicker.
  * @param {number} t
@@ -191,6 +212,22 @@ export async function createLighting(scene, renderer, loadingManager) {
   const lanternSpotBaseIntensity = lanternSpot.intensity;
   const lanternSideBaseIntensity = lanternSpotSide.intensity;
 
+  // Fake additive halo sprite for low tier (replaces UnrealBloomPass at near-zero GPU cost)
+  const glowTex = createLanternGlowTexture();
+  const glowMat = new THREE.SpriteMaterial({
+    map: glowTex,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    transparent: true,
+    opacity: 0.85,
+  });
+  const lanternGlowSprite = new THREE.Sprite(glowMat);
+  lanternGlowSprite.name = 'lanternGlowSprite';
+  lanternGlowSprite.position.copy(lanternBasePos);
+  lanternGlowSprite.scale.set(0.95, 0.95, 1);
+  lanternGlowSprite.visible = false;
+  scene.add(lanternGlowSprite);
+
   let flickerTime = 0;
   let lanternTargetOn = 1;
   let lanternLevel = 1;
@@ -215,6 +252,7 @@ export async function createLighting(scene, renderer, loadingManager) {
     lanternPoint.intensity = lanternPointBaseIntensity * f;
     lanternSpot.intensity = lanternSpotBaseIntensity * f;
     lanternSpotSide.intensity = lanternSideBaseIntensity * (f === 0 ? 0 : Math.max(0, f * (0.97 + (f - lanternLevel) * 0.25)));
+    glowMat.opacity = Math.max(0, Math.min(1, 0.85 * f));
     return f;
   }
 
@@ -238,6 +276,7 @@ export async function createLighting(scene, renderer, loadingManager) {
     lanternSpot.target.position.set(pos.x + 0.18, pos.y + 0.55, pos.z - 1.55);
     lanternSpotSide.position.set(pos.x - 0.04, pos.y + 0.08, pos.z);
     lanternSpotSide.target.position.set(pos.x - 0.95, pos.y + 0.55, pos.z - 1.55);
+    lanternGlowSprite.position.copy(pos);
   }
 
   /** @param {'low'|'med'|'high'} level */
@@ -248,6 +287,7 @@ export async function createLighting(scene, renderer, loadingManager) {
       keyLight.shadow.map?.dispose();
       keyLight.shadow.map = null;
     }
+    lanternGlowSprite.visible = level === 'low';
     lanternSpot.castShadow = false;
     renderer.shadowMap.needsUpdate = true;
   }
@@ -267,6 +307,9 @@ export async function createLighting(scene, renderer, loadingManager) {
     lanternSpot.removeFromParent();
     lanternSpotSide.target.removeFromParent();
     lanternSpotSide.removeFromParent();
+    lanternGlowSprite.removeFromParent();
+    glowMat.dispose();
+    glowTex.dispose();
     latticeMap.dispose();
     if (scene.environment === environment) scene.environment = null;
     envRT?.dispose();

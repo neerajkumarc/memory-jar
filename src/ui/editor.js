@@ -341,6 +341,14 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
   function renderPhotos() {
     revokePhotoUrls();
     photosWrap.innerHTML = '';
+    function normalizePhotoZ(list) {
+      const sorted = list
+        .map((p, i) => ({ p, i, z: typeof p?.z === 'number' && Number.isFinite(p.z) ? p.z : i }))
+        .sort((a, b) => (a.z - b.z) || (a.i - b.i));
+      sorted.forEach(({ p }, newZ) => { p.z = newZ; });
+      return sorted.map(({ p }) => p);
+    }
+
     const photos = currentEntry?.photos ?? [];
     photosWrap.dataset.count = String(photos.length);
     pageEl.dataset.photos = String(photos.length);
@@ -351,16 +359,27 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
       if (typeof photo.y !== 'number') photo.y = def.y;
       if (typeof photo.scale !== 'number') photo.scale = def.scale;
       if (typeof photo.rot !== 'number') photo.rot = def.rot;
+      if (typeof photo.z !== 'number' || !Number.isFinite(photo.z)) photo.z = idx;
+    });
 
+    const ordered = normalizePhotoZ(photos);
+
+    ordered.forEach((photo, drawIdx) => {
+      const idx = photos.indexOf(photo);
       const url = URL.createObjectURL(photo.blob);
       photoUrls.push(url);
 
+      // Clamp only for display when rendering unmigrated legacy pixel values
+      const dispX = Math.max(0.12, Math.min(0.88, photo.x));
+      const dispY = Math.max(0.12, Math.min(0.90, photo.y));
+
       const frame = document.createElement('figure');
       frame.className = 'mj-polaroid is-editable';
-      frame.style.setProperty('--px', `${photo.x * 100}%`);
-      frame.style.setProperty('--py', `${photo.y * 100}%`);
+      frame.style.setProperty('--px', `${dispX * 100}%`);
+      frame.style.setProperty('--py', `${dispY * 100}%`);
       frame.style.setProperty('--pw', `${photo.scale * 100}%`);
       frame.style.setProperty('--tilt', `${photo.rot}deg`);
+      frame.style.zIndex = String(drawIdx + 1);
 
       const tape = document.createElement('span');
       tape.className = 'mj-tape';
@@ -399,6 +418,14 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
         if (!isEnabled || e.target === removeBtn || e.target === resizeHandle) return;
         e.preventDefault();
         e.stopPropagation();
+        // Bring dragged photo to the front and normalize z-order 0..n-1
+        const maxZ = photos.reduce((m, p) => Math.max(m, typeof p?.z === 'number' ? p.z : 0), 0);
+        photo.z = maxZ + 1;
+        const reordered = normalizePhotoZ(photos);
+        Array.from(photosWrap.children).forEach((el) => { el.style.zIndex = ''; });
+        reordered.forEach((p, zi) => {
+          if (p === photo) frame.style.zIndex = String(zi + 1);
+        });
         const rect = pageEl.getBoundingClientRect();
         const startX = e.clientX;
         const startY = e.clientY;

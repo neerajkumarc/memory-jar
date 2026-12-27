@@ -108,11 +108,18 @@ export function createReader({ root, journal, onReturn, onEdit }) {
     photosWrap.dataset.count = String(list.length);
     pageEl.dataset.photos = String(list.length);
 
-    list.forEach((photo, idx) => {
+    const ordered = list
+      .map((photo, origIdx) => ({ photo, origIdx, z: typeof photo?.z === 'number' && Number.isFinite(photo.z) ? photo.z : origIdx }))
+      .sort((a, b) => (a.z - b.z) || (a.origIdx - b.origIdx));
+
+    ordered.forEach(({ photo, origIdx, z }, drawIdx) => {
       if (!photo?.blob) return;
-      const def = defaultPhotoPlacement(idx, list.length);
-      const px = typeof photo.x === 'number' ? photo.x : def.x;
-      const py = typeof photo.y === 'number' ? photo.y : def.y;
+      const def = defaultPhotoPlacement(origIdx, list.length);
+      const rawX = typeof photo.x === 'number' ? photo.x : def.x;
+      const rawY = typeof photo.y === 'number' ? photo.y : def.y;
+      // Clamp for display only without mutating stored record
+      const px = Math.max(0.12, Math.min(0.88, rawX));
+      const py = Math.max(0.12, Math.min(0.90, rawY));
       const pw = typeof photo.scale === 'number' ? photo.scale : def.scale;
       const rot = typeof photo.rot === 'number' ? photo.rot : def.rot;
 
@@ -125,6 +132,7 @@ export function createReader({ root, journal, onReturn, onEdit }) {
       frame.style.setProperty('--py', `${py * 100}%`);
       frame.style.setProperty('--pw', `${pw * 100}%`);
       frame.style.setProperty('--tilt', `${rot}deg`);
+      frame.style.zIndex = String(drawIdx + 1);
 
       const tape = document.createElement('span');
       tape.className = 'mj-tape';
@@ -132,7 +140,7 @@ export function createReader({ root, journal, onReturn, onEdit }) {
 
       const img = document.createElement('img');
       img.src = url;
-      img.alt = `Note photo ${idx + 1}`;
+      img.alt = `Note photo ${origIdx + 1}`;
       img.draggable = false;
 
       frame.appendChild(tape);

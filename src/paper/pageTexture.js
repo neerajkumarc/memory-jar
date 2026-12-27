@@ -501,17 +501,25 @@ async function drawPhotos(ctx, photos) {
     }
   }
 
+  // Sort a shallow copy by explicit stacking order `z` (falling back to original array index)
+  const ordered = list
+    .map((photo, origIdx) => ({ photo, origIdx, z: typeof photo?.z === 'number' && Number.isFinite(photo.z) ? photo.z : origIdx }))
+    .sort((a, b) => (a.z - b.z) || (a.origIdx - b.origIdx));
+
   for (let i = 0; i < count; i++) {
-    const photo = list[i];
-    const defaultSlot = slots[i];
+    const { photo, origIdx } = ordered[i];
+    const defaultSlot = slots[origIdx] ?? slots[i];
     // Honor user's custom drag/resize placement { x, y, scale, rot } if saved!
+    // Clamp out-of-range coordinates (e.g. unmigrated legacy pixels) for display only without mutating the record.
     const hasCustom = typeof photo?.x === 'number' && typeof photo?.y === 'number' && typeof photo?.scale === 'number';
+    const dispX = hasCustom ? Math.max(0.12, Math.min(0.88, photo.x)) : 0;
+    const dispY = hasCustom ? Math.max(0.12, Math.min(0.90, photo.y)) : 0;
     const customW = hasCustom ? Math.round(photo.scale * PAGE.width) : defaultSlot.frameW;
     const customH = hasCustom ? Math.round(customW * 0.90) : defaultSlot.frameH;
     const slot = hasCustom
       ? {
-          cx: photo.x * PAGE.width,
-          cy: photo.y * PAGE.height,
+          cx: dispX * PAGE.width,
+          cy: dispY * PAGE.height,
           frameW: customW,
           frameH: customH,
           rot: (typeof photo.rot === 'number' ? photo.rot : 0) * Math.PI / 180,

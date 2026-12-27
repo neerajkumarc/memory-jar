@@ -9,9 +9,24 @@
  * Changes to these contracts go through the lead.
  */
 
+/**
+ * Photo placement contract:
+ * - Coordinates (`x`, `y`) are relative (0..1) to the A5 note paper sheet (1480x2100).
+ * - Anchor point is the center of the photo frame (`translate(-50%, -50%)`).
+ * - `scale` is the frame width as a fraction (0..1) of the paper width.
+ * - `rot` is rotation in degrees.
+ * - `z` is the integer stacking order (higher renders on top).
+ *
+ * @typedef {{
+ *  id?: string, blob: Blob, mime?: string, width: number, height: number,
+ *  x?: number, y?: number, scale?: number, rot?: number, z?: number,
+ *  rawLayout?: { x?: number, y?: number, scale?: number, rot?: number, z?: number }
+ * }} PhotoAttachment
+ */
+
 /** @typedef {{
  *  id: string, dateKey: string, createdAt: number, sealedAt: number|null,
- *  text: string, photos: {blob: Blob, width: number, height: number}[],
+ *  text: string, style?: any, photos: PhotoAttachment[],
  *  rest: null | {p: number[], q: number[]}
  * }} Entry */
 

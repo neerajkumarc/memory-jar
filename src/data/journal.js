@@ -1,4 +1,8 @@
 import { EVENTS } from '../core/contracts.js';
+import {
+  buildBackupZip,
+  parseAndValidateBackup,
+} from './backup.js';
 import { todayKey as resolveTodayKey } from '../core/debug.js';
 import {
   DB_NAME,
@@ -200,12 +204,55 @@ function randomIndex(max) {
  * @param {Entry} entry
  * @returns {Entry}
  */
+const MUTED_STORAGE_KEY = 'memory-jar:muted';
+const QUALITY_STORAGE_KEY = 'memory-jar:quality';
+
+function readSettings() {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  /** @type {Record<string, any>} */
+  const out = {};
+  try {
+    const mutedRaw = window.localStorage.getItem(MUTED_STORAGE_KEY);
+    if (mutedRaw === '1' || mutedRaw === '0') {
+      out.muted = mutedRaw === '1';
+    }
+    const qualityRaw = window.localStorage.getItem(QUALITY_STORAGE_KEY);
+    if (qualityRaw === 'auto' || qualityRaw === 'high' || qualityRaw === 'low') {
+      out.quality = qualityRaw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return out;
+}
+
+function applyImportedSettings(settings) {
+  if (!settings || typeof settings !== 'object') return;
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    if (typeof settings.muted === 'boolean') {
+      window.localStorage.setItem(MUTED_STORAGE_KEY, settings.muted ? '1' : '0');
+    }
+    if (settings.quality === 'auto' || settings.quality === 'high' || settings.quality === 'low') {
+      window.localStorage.setItem(QUALITY_STORAGE_KEY, settings.quality);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function clonePhoto(p) {
   const out = { blob: p.blob, width: p.width, height: p.height };
+  if (typeof p.id === 'string' && p.id) out.id = p.id;
+  if (typeof p.mime === 'string' && p.mime) out.mime = p.mime;
   if (typeof p.x === 'number') out.x = p.x;
   if (typeof p.y === 'number') out.y = p.y;
   if (typeof p.scale === 'number') out.scale = p.scale;
   if (typeof p.rot === 'number') out.rot = p.rot;
+  if (typeof p.z === 'number') out.z = p.z;
+  if (p.rawLayout && typeof p.rawLayout === 'object') {
+    out.rawLayout = { ...p.rawLayout };
+  }
   return out;
 }
 
@@ -216,6 +263,7 @@ function cloneEntry(entry) {
     createdAt: entry.createdAt,
     sealedAt: entry.sealedAt ?? null,
     text: entry.text ?? '',
+    style: entry.style ?? null,
     photos: Array.isArray(entry.photos) ? entry.photos.map(clonePhoto) : [],
     rest: entry.rest
       ? { p: [...entry.rest.p], q: [...entry.rest.q] }
@@ -573,16 +621,25 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
   }
 
   /**
-   * Trigger a browser download of the JSON backup file.
+   * Build a versioned v2 `.zip` backup Blob containing `data.json` and `images/*`.
+   * @returns {Promise<Blob>}
+   */
+  async function exportBackupZip() {
+    const db = await init();
+    const all = await getAllEntries(db);
+    const zipBytes = await buildBackupZip(all, readSettings());
+    return new Blob([zipBytes], { type: 'application/zip' });
+  }
+
+  /**
+   * Trigger a browser download of the v2 `.zip` backup archive.
    */
   async function downloadBackup() {
-    const payload = await exportBackup();
-    const json = JSON.stringify(payload, null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
+    const blob = await exportBackupZip();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `memory-jar-backup-${currentTodayKey()}.json`;
+    a.download = `memory-jar-backup-${currentTodayKey()}.zip`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -590,91 +647,98 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
   }
 
   /**
-   * Validate and restore entries from a backup object in one transaction.
-   * @param {any} data
+   * Parse and validate a backup file (`.zip` v2 or legacy `.json` v1) without writing.
+   * Checks which entry IDs already exist in IndexedDB.
+   * @param {File | Blob | ArrayBuffer | Uint8Array | string} file
    */
-  async function importBackup(data) {
-    if (!data || typeof data !== 'object') {
-      throw new Error('Backup file is empty or unreadable');
-    }
-    if (data.version !== 1) {
-      throw new Error(`Unsupported backup version: ${String(data.version)}`);
-    }
-    if (!Array.isArray(data.entries)) {
-      throw new Error('Backup file is missing entries');
-    }
-
-    /** @type {Entry[]} */
-    const restored = data.entries.map((raw, idx) => {
-      if (!raw || typeof raw !== 'object') {
-        throw new Error(`Invalid entry at index ${idx}`);
-      }
-      if (typeof raw.id !== 'string' || !raw.id) {
-        throw new Error(`Entry at index ${idx} is missing an id`);
-      }
-      if (typeof raw.dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw.dateKey)) {
-        throw new Error(`Entry ${raw.id} has an invalid date`);
-      }
-
-      const photos = Array.isArray(raw.photos)
-        ? raw.photos.map((p) => {
-            if (!p || typeof p.dataUrl !== 'string') {
-              throw new Error(`Entry ${raw.id} has an invalid photo`);
-            }
-            const restoredPhoto = {
-              blob: dataUrlToBlob(p.dataUrl),
-              width: Number(p.width) || 0,
-              height: Number(p.height) || 0,
-            };
-            if (typeof p.x === 'number') restoredPhoto.x = p.x;
-            if (typeof p.y === 'number') restoredPhoto.y = p.y;
-            if (typeof p.scale === 'number') restoredPhoto.scale = p.scale;
-            if (typeof p.rot === 'number') restoredPhoto.rot = p.rot;
-            return restoredPhoto;
-          })
-        : [];
-
-      const rest =
-        raw.rest && Array.isArray(raw.rest.p) && raw.rest.p.length === 3 && Array.isArray(raw.rest.q) && raw.rest.q.length === 4
-          ? { p: raw.rest.p.map(Number), q: raw.rest.q.map(Number) }
-          : null;
-
-      return {
-        id: raw.id,
-        dateKey: raw.dateKey,
-        createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
-        sealedAt: typeof raw.sealedAt === 'number' ? raw.sealedAt : null,
-        text: typeof raw.text === 'string' ? raw.text : '',
-        photos,
-        rest,
-      };
-    });
-
+  async function inspectBackupFile(file) {
+    if (!file) throw new Error('No file selected');
+    const parsed = await parseAndValidateBackup(file);
     const db = await init();
-    const tx = db.transaction('entries', 'readwrite');
-    const store = tx.objectStore('entries');
-    for (const entry of restored) {
-      store.put(entry);
-    }
-    await tx.done;
-
-    return { importedCount: restored.length };
+    const existing = await getAllEntries(db);
+    const existingIds = new Set(existing.map((e) => e.id));
+    const duplicateIds = parsed.entries
+      .filter((e) => existingIds.has(e.id))
+      .map((e) => e.id);
+    const photoCount = parsed.entries.reduce(
+      (sum, e) => sum + (Array.isArray(e.photos) ? e.photos.length : 0),
+      0,
+    );
+    return {
+      parsed,
+      duplicateIds,
+      warnings: parsed.warnings,
+      entryCount: parsed.entries.length,
+      photoCount,
+    };
   }
 
   /**
-   * Read a JSON File and import its backup entries.
-   * @param {File} file
+   * Write a validated backup inside a single readwrite IndexedDB transaction.
+   * @param {any} parsed
+   * @param {{ duplicateStrategy?: 'skip' | 'replace', applySettings?: boolean }} [options]
    */
-  async function importBackupFile(file) {
-    if (!file) throw new Error('No file selected');
-    const text = await file.text();
-    let parsed;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      throw new Error('Selected file is not valid JSON');
+  async function commitImportedBackup(parsed, { duplicateStrategy = 'replace', applySettings = true } = {}) {
+    if (!parsed || !Array.isArray(parsed.entries)) {
+      throw new Error('Invalid parsed backup');
     }
-    return importBackup(parsed);
+    const db = await init();
+    const tx = db.transaction('entries', 'readwrite');
+    const store = tx.objectStore('entries');
+
+    let added = 0;
+    let replaced = 0;
+    let skipped = 0;
+
+    for (const entry of parsed.entries) {
+      const existing = await store.get(entry.id);
+      if (existing) {
+        if (duplicateStrategy === 'skip') {
+          skipped += 1;
+          continue;
+        }
+        store.put(cloneEntry(entry));
+        replaced += 1;
+      } else {
+        store.put(cloneEntry(entry));
+        added += 1;
+      }
+    }
+    await tx.done;
+
+    if (applySettings && parsed.settings) {
+      applyImportedSettings(parsed.settings);
+    }
+
+    return {
+      added,
+      replaced,
+      skipped,
+      importedCount: added + replaced,
+      warnings: parsed.warnings ?? [],
+      settings: parsed.settings ?? {},
+    };
+  }
+
+  /**
+   * Validate and restore entries from a backup object in one transaction.
+   * Supports both v1 JSON and v2 manifest objects.
+   * @param {any} data
+   * @param {{ duplicateStrategy?: 'skip' | 'replace', applySettings?: boolean }} [options]
+   */
+  async function importBackup(data, options = {}) {
+    const parsed = await parseAndValidateBackup(JSON.stringify(data));
+    return commitImportedBackup(parsed, options);
+  }
+
+  /**
+   * Read a `.zip` or `.json` backup File, validate it, and import its entries.
+   * @param {File} file
+   * @param {{ duplicateStrategy?: 'skip' | 'replace', applySettings?: boolean }} [options]
+   */
+  async function importBackupFile(file, options = {}) {
+    const { parsed } = await inspectBackupFile(file);
+    return commitImportedBackup(parsed, options);
   }
 
   function seedInfo() {
@@ -706,7 +770,10 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
     getSealedEntries,
     countSealed,
     exportBackup,
+    exportBackupZip,
     downloadBackup,
+    inspectBackupFile,
+    commitImportedBackup,
     importBackup,
     importBackupFile,
     seedInfo,

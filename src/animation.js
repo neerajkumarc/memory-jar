@@ -455,14 +455,70 @@ export function createAnimationSystem(ctx) {
     },
     onImport: async (file) => {
       try {
-        const res = await journal.importBackupFile(file);
-        const sealed = await journal.getSealedEntries();
-        notes.restore(sealed);
-        await refreshMeta();
-        syncHud();
-        hud.toast(`Restored ${res?.importedCount ?? sealed.length} notes`);
-      } catch {
-        hud.toast('Could not import that file');
+        if (typeof journal.inspectBackupFile === 'function' && typeof journal.commitImportedBackup === 'function') {
+          const inspection = await journal.inspectBackupFile(file);
+          const { parsed, duplicateIds = [], warnings = [] } = inspection;
+
+          if (warnings.length > 0) {
+            hud.toast(warnings[0]);
+          }
+
+          let duplicateStrategy = 'replace';
+          if (duplicateIds.length > 0) {
+            duplicateStrategy = await new Promise((resolve) => {
+              const backdrop = document.createElement('div');
+              backdrop.className = 'mj-overlay';
+              backdrop.style.cssText = 'display:flex;align-items:center;justify-content:center;background:rgba(28,22,16,0.42);backdrop-filter:blur(4px);z-index:1200;pointer-events:auto;';
+              const card = document.createElement('div');
+              card.style.cssText = 'background:#fbf6ec;color:#2e241b;border-radius:18px;padding:22px 24px;max-width:380px;width:90%;box-shadow:0 18px 48px rgba(0,0,0,0.22);font-family:inherit;';
+              const title = document.createElement('h3');
+              title.textContent = 'Duplicate notes found';
+              title.style.cssText = 'margin:0 0 8px;font-size:18px;font-weight:600;';
+              const msg = document.createElement('p');
+              msg.textContent = `${duplicateIds.length} note${duplicateIds.length === 1 ? '' : 's'} in this backup already exist in your jar.` + (warnings.length ? ` (${warnings.length} layout warning${warnings.length === 1 ? '' : 's'}).` : '');
+              msg.style.cssText = 'margin:0 0 18px;font-size:14px;line-height:1.45;opacity:0.85;';
+              const row = document.createElement('div');
+              row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;';
+              const mkBtn = (label, cls, val) => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = `mj-btn ${cls}`;
+                b.textContent = label;
+                b.addEventListener('click', () => {
+                  backdrop.remove();
+                  resolve(val);
+                });
+                return b;
+              };
+              row.appendChild(mkBtn('Cancel', 'mj-btn-ghost', null));
+              row.appendChild(mkBtn('Skip duplicates', 'mj-btn-secondary', 'skip'));
+              row.appendChild(mkBtn('Replace duplicates', 'mj-btn-primary', 'replace'));
+              card.append(title, msg, row);
+              backdrop.appendChild(card);
+              root.appendChild(backdrop);
+            });
+            if (!duplicateStrategy) {
+              hud.toast('Import cancelled');
+              return;
+            }
+          }
+
+          const res = await journal.commitImportedBackup(parsed, { duplicateStrategy });
+          const sealed = await journal.getSealedEntries();
+          notes.restore(sealed);
+          await refreshMeta();
+          syncHud();
+          hud.toast(`Added ${res?.added ?? 0}, replaced ${res?.replaced ?? 0}, skipped ${res?.skipped ?? 0}`);
+        } else {
+          const res = await journal.importBackupFile(file);
+          const sealed = await journal.getSealedEntries();
+          notes.restore(sealed);
+          await refreshMeta();
+          syncHud();
+          hud.toast(`Restored ${res?.importedCount ?? sealed.length} notes`);
+        }
+      } catch (err) {
+        hud.toast(err?.message ? `Import failed: ${err.message}` : 'Could not import that file');
       }
     },
   });

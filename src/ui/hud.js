@@ -96,7 +96,7 @@ export function createHud({ root, onPick, onWrite, onCalendar, onMute, onExport,
 
   const importInput = document.createElement('input');
   importInput.type = 'file';
-  importInput.accept = 'application/json,.json';
+  importInput.accept = '.zip,.json,application/zip,application/json';
   importInput.hidden = true;
 
   popover.appendChild(countLabel);

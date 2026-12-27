@@ -7,7 +7,7 @@ let overlay = null;
 function ensureModal() {
   if (overlay) return overlay;
   overlay = document.createElement('div');
-  overlay.className = 'mj-overlay mj-privacy-overlay';
+  overlay.className = 'mj-privacy-overlay';
   overlay.setAttribute('role', 'dialog');
   overlay.setAttribute('aria-modal', 'true');
   overlay.setAttribute('aria-label', 'Privacy Policy');
@@ -21,6 +21,7 @@ function ensureModal() {
     'padding:20px',
     'background:rgba(28,22,16,0.48)',
     'backdrop-filter:blur(4px)',
+    'opacity:1',
     'pointer-events:auto',
   ].join(';');
 

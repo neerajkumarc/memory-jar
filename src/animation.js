@@ -468,8 +468,8 @@ export function createAnimationSystem(ctx) {
           if (duplicateIds.length > 0) {
             duplicateStrategy = await new Promise((resolve) => {
               const backdrop = document.createElement('div');
-              backdrop.className = 'mj-overlay';
-              backdrop.style.cssText = 'display:flex;align-items:center;justify-content:center;background:rgba(28,22,16,0.42);backdrop-filter:blur(4px);z-index:1200;pointer-events:auto;';
+              backdrop.className = 'mj-duplicate-modal';
+              backdrop.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(28,22,16,0.42);backdrop-filter:blur(4px);z-index:1200;opacity:1;pointer-events:auto;';
               const card = document.createElement('div');
               card.style.cssText = 'background:#fbf6ec;color:#2e241b;border-radius:18px;padding:22px 24px;max-width:380px;width:90%;box-shadow:0 18px 48px rgba(0,0,0,0.22);font-family:inherit;';
               const title = document.createElement('h3');

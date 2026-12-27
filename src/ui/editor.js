@@ -15,7 +15,7 @@ export const PAGE = Object.freeze({
 });
 
 const MAX_PHOTOS = 8;
-const MAX_PHOTO_EDGE = 1600;
+const MAX_PHOTO_EDGE = 2048;
 const JPEG_QUALITY = 0.85;
 const AUTOSAVE_MS = 500;
 

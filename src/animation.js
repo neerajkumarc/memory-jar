@@ -152,20 +152,21 @@ export function computeHeroCameraPose(camera) {
   const aspect = Math.max(0.32, camera.aspect || window.innerWidth / window.innerHeight);
   const vFovRad = THREE.MathUtils.degToRad(camera.fov || 32);
   const jarHeight = 2.04;
-  // Keep jar comfortably breathing at ~55-57% height on landscape and ~46-50% on narrow portrait
-  // so left pothos, right lantern/books, and sill props all frame cleanly like Image 2.
-  const targetFill = aspect < 0.85 ? 0.44 : 0.56;
+  // Keep desktop landscape 100% untouched. On portrait phones (< 0.85), pull back
+  // and center so jar, plant (left), lantern+books (right), paper & pencil all fit cleanly.
+  const isPortrait = aspect < 0.85;
+  const targetFill = isPortrait ? 0.22 : 0.56;
 
   const baseDist = (jarHeight / targetFill) / (2 * Math.tan(vFovRad * 0.5));
-  const pitchRad = THREE.MathUtils.degToRad(15.2);
+  const pitchRad = THREE.MathUtils.degToRad(isPortrait ? 16.0 : 15.2);
 
   const target = new THREE.Vector3(
-    aspect < 0.85 ? 0.08 : 0.0,
-    aspect < 0.85 ? 0.86 : 0.94,
+    isPortrait ? 0.08 : 0.0,
+    isPortrait ? 0.86 : 0.94,
     0.0,
   );
 
-  const yawRad = aspect < 0.85 ? THREE.MathUtils.degToRad(-11.0) : THREE.MathUtils.degToRad(-8.5);
+  const yawRad = THREE.MathUtils.degToRad(isPortrait ? -3.0 : -8.5);
   const horiz = Math.cos(pitchRad) * baseDist;
   const pos = new THREE.Vector3(
     target.x + Math.sin(yawRad) * horiz,

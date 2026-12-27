@@ -311,6 +311,47 @@ async function boot() {
   renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
   renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
 
+  // Block accidental pinch-zoom on the 3D canvas only (never on editor/reader)
+  const preventGesture = (e) => e.preventDefault();
+  canvas.addEventListener('gesturestart', preventGesture, { passive: false });
+
+  // Native platform lifecycle hooks (keyboard inset, back button, background/foreground)
+  let nativePlatform = null;
+  import('./native/platform.js')
+    .then(async ({ initNativePlatform }) => {
+      nativePlatform = await initNativePlatform({
+        onBack: () => {
+          if (animation?.state?.get?.() !== 'IDLE') {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+            return true;
+          }
+          return false;
+        },
+        onBackground: () => {
+          running = false;
+          if (rafId) cancelAnimationFrame(rafId);
+          if (idleTimer) clearTimeout(idleTimer);
+          rafId = 0;
+          idleTimer = 0;
+          import('./ui/sound.js')
+            .then((s) => s.pauseForBackground?.())
+            .catch(() => {});
+        },
+        onForeground: () => {
+          import('./ui/sound.js')
+            .then((s) => s.resumeFromBackground?.())
+            .catch(() => {});
+          if (!document.hidden && !running) {
+            running = true;
+            lastPointerAt = performance.now();
+            clock.getDelta();
+            if (!rafId) rafId = requestAnimationFrame(frame);
+          }
+        },
+      });
+    })
+    .catch(() => { /* web fallback or platform module not present */ });
+
   if (!document.hidden) {
     clock.getDelta();
     rafId = requestAnimationFrame(frame);
@@ -364,6 +405,8 @@ async function boot() {
     window.removeEventListener('resize', onResize);
     renderer.domElement.removeEventListener('webglcontextlost', onContextLost, false);
     renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored, false);
+    canvas.removeEventListener('gesturestart', preventGesture);
+    nativePlatform?.dispose?.();
     debugHandles?.gui?.destroy?.();
     debugHandles?.badge?.remove?.();
     perfOverlay?.dispose?.();

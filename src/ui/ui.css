@@ -6,6 +6,9 @@
   pointer-events: none;
   z-index: 20;
   font-family: var(--serif);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .mj-hud-top-right {
@@ -284,8 +287,8 @@
 
 .mj-calendar-nav {
   appearance: none;
-  width: 32px;
-  height: 32px;
+  width: 44px;
+  height: 44px;
   border-radius: 999px;
   border: 1px solid rgba(108, 93, 78, 0.18);
   background: rgba(255, 250, 242, 0.55);
@@ -688,7 +691,7 @@ html[data-tier="low"] .mj-calendar {
 .mj-overlay {
   position: fixed;
   inset: 0;
-  bottom: var(--vv-bottom, 0px);
+  bottom: max(var(--vv-bottom, 0px), var(--kb-height, 0px));
   z-index: 30;
   display: flex;
   align-items: center;
@@ -1084,20 +1087,21 @@ html[data-tier="low"] .mj-calendar {
     text-align: right;
   }
 
-  /* Neat horizontal photo strip above the toolbar on phone */
+/* Transparent >=44x44 touch hit areas for small polaroid controls */
+.mj-photo-resize::after,
+.mj-photo-remove::after {
+  content: "";
+  position: absolute;
+  inset: -12px;
+}
+
+  /* Keep photos at their real relative (x, y, scale, rot, z) coordinates on phone
+     so layouts match desktop and users can drag/resize photos by touch! */
   .mj-photos-layer {
-    position: relative;
-    inset: auto;
-    flex: 0 0 auto;
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 10px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding: 10px 2px 6px;
-    pointer-events: auto;
-    -webkit-overflow-scrolling: touch;
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 4;
   }
 
   .mj-photos-layer[data-count="0"] {
@@ -1105,32 +1109,34 @@ html[data-tier="low"] .mj-calendar {
   }
 
   .mj-polaroid {
-    position: relative;
-    left: auto;
-    top: auto;
-    transform: none;
-    flex: 0 0 auto;
-    width: 72px;
-    padding: 4px 4px 10px;
-    box-shadow: 0 3px 8px rgba(34, 24, 14, 0.16);
-    touch-action: auto;
+    position: absolute;
+    left: var(--px, 50%);
+    top: var(--py, 78%);
+    width: var(--pw, 34%);
+    transform: translate(-50%, -50%) rotate(var(--tilt, 0deg));
+    padding: 4px 4px 12px;
+    box-shadow: 0 5px 14px rgba(34, 24, 14, 0.22);
+    touch-action: none;
   }
 
   .mj-polaroid.is-editable {
-    cursor: default;
+    cursor: grab;
   }
 
-  .mj-tape,
   .mj-photo-resize {
-    display: none;
+    width: 24px;
+    height: 24px;
+    right: -8px;
+    bottom: -8px;
+    font-size: 12px;
   }
 
   .mj-photo-remove {
-    top: -6px;
-    right: -6px;
-    width: 20px;
-    height: 20px;
-    font-size: 13px;
+    top: -8px;
+    right: -8px;
+    width: 24px;
+    height: 24px;
+    font-size: 14px;
   }
 
   /* Docked warm-paper toolbar right above the mobile keyboard */
@@ -1155,7 +1161,7 @@ html[data-tier="low"] .mj-calendar {
   }
 
   .mj-actions-bar .mj-btn {
-    min-height: 38px;
+    min-height: 44px;
     padding: 0 12px;
     font-size: 15px;
     box-shadow: none;
@@ -1163,25 +1169,29 @@ html[data-tier="low"] .mj-calendar {
     -webkit-backdrop-filter: none;
   }
 
-  .mj-actions-bar .mj-btn-ghost {
+  .mj-actions-bar .mj-btn-ghost,
+  html[data-tier="low"] .mj-actions-bar .mj-btn-ghost {
     background: transparent;
     border-color: rgba(108, 93, 78, 0.25);
     color: #4a3b2e;
   }
 
-  .mj-actions-bar .mj-btn-secondary {
+  .mj-actions-bar .mj-btn-secondary,
+  html[data-tier="low"] .mj-actions-bar .mj-btn-secondary {
     background: rgba(94, 73, 52, 0.12);
     border-color: rgba(94, 73, 52, 0.22);
     color: #3a2e23;
   }
 
-  .mj-actions-bar .mj-btn-primary {
+  .mj-actions-bar .mj-btn-primary,
+  html[data-tier="low"] .mj-actions-bar .mj-btn-primary {
     background: #4f3e2f;
     border-color: #4f3e2f;
     color: #faf3e8;
   }
 
-  .mj-actions-bar .mj-btn-danger {
+  .mj-actions-bar .mj-btn-danger,
+  html[data-tier="low"] .mj-actions-bar .mj-btn-danger {
     background: #8f483b;
     color: #fbf5ec;
   }

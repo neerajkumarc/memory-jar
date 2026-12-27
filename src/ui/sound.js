@@ -58,10 +58,11 @@ const sfxPool = new Map();
 /** @type {HTMLAudioElement | null} */
 let ambientAudio = null;
 const chosenTrack = AMBIENT_TRACKS[Math.floor(Math.random() * AMBIENT_TRACKS.length)];
+let pausedByBackground = false;
 let unlockBound = false;
 
 function startRoomToneIfAllowed() {
-  if (muted || !unlocked || typeof Audio === 'undefined') return;
+  if (muted || !unlocked || pausedByBackground || typeof Audio === 'undefined') return;
   try {
     if (!ambientAudio) {
       ambientAudio = new Audio(chosenTrack);
@@ -165,6 +166,18 @@ export function isMuted() {
   return muted;
 }
 
+/** Pause ambient audio when the app enters the background. */
+export function pauseForBackground() {
+  pausedByBackground = true;
+  stopRoomTone();
+}
+
+/** Resume ambient audio when returning to foreground (never unmutes a muted user). */
+export function resumeFromBackground() {
+  pausedByBackground = false;
+  startRoomToneIfAllowed();
+}
+
 /** Convenience factory wrapping the singleton player. */
 export function createSound() {
   bindUnlockListeners();
@@ -172,6 +185,8 @@ export function createSound() {
     play,
     setMuted,
     isMuted,
+    pauseForBackground,
+    resumeFromBackground,
     ensureAmbient: startRoomToneIfAllowed,
   };
 }

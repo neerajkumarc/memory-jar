@@ -19,6 +19,14 @@ async function boot() {
 
   const loaderOverlay = createLoadingOverlay(root);
 
+  // Release native splash immediately so the warm WebView loader & any error messages are visible
+  import('./native/features.js')
+    .then((features) => {
+      features.configureStatusBar?.();
+      features.hideSplashScreen?.();
+    })
+    .catch(() => {});
+
   // Shared LoadingManager so the scene fades in cleanly once every texture/HDRI is ready
   const loadingManager = new THREE.LoadingManager();
   let loadDone = false;
@@ -61,29 +69,8 @@ async function boot() {
   const journal = createJournal({ dateKey: flags.dateKey, seed: flags.seed, bus });
   const post = createPostProcessing(renderer, scene, camera);
 
-  // Quality tier selection: ?tier= > saved Settings pref > hardware heuristic (no deviceMemory reliance)
-  const QUALITY_PREF_KEY = 'memory-jar:quality';
-  let qualityPref = 'auto';
-  try {
-    const saved = window.localStorage.getItem(QUALITY_PREF_KEY);
-    if (saved === 'auto' || saved === 'high' || saved === 'low') qualityPref = saved;
-  } catch { /* ignore storage errors */ }
-
-  const isMobile = (typeof window.matchMedia === 'function'
-    && window.matchMedia('(pointer: coarse)').matches)
-    || window.innerWidth <= 767;
-  const lowCores = typeof navigator.hardwareConcurrency === 'number'
-    && navigator.hardwareConcurrency > 0
-    && navigator.hardwareConcurrency <= 4;
-
-  function resolveTier(pref) {
-    if (flags.tier) return flags.tier;
-    if (pref === 'high' || pref === 'low') return pref;
-    // Phones default to 'low' (skips 2x glass transmission & bloom, <60 draw calls)
-    if (isMobile) return 'low';
-    return lowCores ? 'med' : 'high';
-  }
-  let currentQuality = resolveTier(qualityPref);
+  // Single balanced-high quality (~15% lighter than max high; ?tier= kept for QA overrides)
+  let currentQuality = flags.tier || 'high';
   let animation = null;
 
   function applyQuality(level) {
@@ -98,15 +85,6 @@ async function boot() {
   }
   applyQuality(currentQuality);
 
-  function setQualityPref(pref) {
-    qualityPref = pref;
-    try { window.localStorage.setItem(QUALITY_PREF_KEY, pref); } catch { /* ignore */ }
-    import('./data/storage.js')
-      .then(({ getStorage }) => getStorage().settings?.set?.(QUALITY_PREF_KEY, pref))
-      .catch(() => { /* ignore storage errors */ });
-    applyQuality(resolveTier(pref));
-  }
-
   animation = createAnimationSystem({
     flags,
     scene,
@@ -119,8 +97,6 @@ async function boot() {
     lighting,
     root,
     canvas,
-    qualityPref,
-    onQualityPref: setQualityPref,
     onShadowDirty: () => rendererCtrl.requestShadowUpdate(),
   });
   animation.dust?.setQuality?.(currentQuality);
@@ -136,12 +112,6 @@ async function boot() {
   animation.update(0.016);
   post.render(0.016);
   markLoaded();
-
-  let perfOverlay = null;
-  if (import.meta.env.DEV) {
-    const { createPerfOverlay } = await import('./core/perfOverlay.js');
-    perfOverlay = createPerfOverlay(renderer);
-  }
 
   // Ultra-cool adaptive render loop:
   // - 0 fps when tab is hidden OR HTML editor/reader covers the screen
@@ -216,10 +186,8 @@ async function boot() {
     }
 
     animation.update(dt);
-    perfOverlay?.beginFrame();
     post.render(dt);
     const frameMs = performance.now() - t0;
-    perfOverlay?.endFrame(frameMs);
 
     // Dynamic resolution scaling with hysteresis (only during active rendering)
     if (activeAnim || pointerHot) {
@@ -325,12 +293,6 @@ async function boot() {
       features.initReminderTapListener?.(() => {
         animation?.openEditor?.();
       });
-      // Hydrate quality preference from @capacitor/preferences on native launch
-      const { getStorage } = await import('./data/storage.js');
-      const savedQ = await getStorage().settings?.get?.(QUALITY_PREF_KEY);
-      if (savedQ === 'auto' || savedQ === 'high' || savedQ === 'low') {
-        setQualityPref(savedQ);
-      }
       if (await features.isAppLockEnabled?.()) {
         const { showLockScreen, hideLockScreen } = await import('./ui/lockScreen.js');
         showLockScreen({
@@ -476,7 +438,6 @@ async function boot() {
     nativePlatform?.dispose?.();
     debugHandles?.gui?.destroy?.();
     debugHandles?.badge?.remove?.();
-    perfOverlay?.dispose?.();
     animation.dispose();
     notes.dispose();
     physics.dispose();
@@ -490,6 +451,9 @@ async function boot() {
 
 boot().catch((err) => {
   console.error('[memory-jar] boot failed', err);
+  import('./native/features.js')
+    .then((features) => features.hideSplashScreen?.())
+    .catch(() => {});
   const root = document.getElementById('ui-root');
   if (root) root.innerHTML = `<div class="debug-badge">Boot error: ${String(err?.message ?? err)}</div>`;
 });

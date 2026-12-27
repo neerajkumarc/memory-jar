@@ -20,8 +20,8 @@ export function createRenderer(canvas) {
   });
 
   const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy?.() ?? 4);
-  // Cap DPR at 1.5 desktop / 1.25 mobile (cuts Retina pixel fill by ~45-65% with negligible softness)
-  const capDpr = isMobile ? 1.25 : 1.5;
+  // Fixed balanced-high quality (~15% lighter than max high: real glass + bloom, no SMAA)
+  const capDpr = isMobile ? 1.5 : 1.75;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, capDpr));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
 
@@ -36,15 +36,15 @@ export function createRenderer(canvas) {
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
 
-  // 0.72 transmission scale slashes double-pass fragment work by ~48% while keeping notes crisp!
-  renderer.transmissionResolutionScale = isMobile ? 0.55 : 0.72;
+  // Slightly reduced transmission scale (~26% fewer glass fragment pixels, still crisp!)
+  renderer.transmissionResolutionScale = isMobile ? 0.52 : 0.62;
 
-  let activeLevel = isMobile ? 'med' : 'high';
+  let activeLevel = 'high';
   let dynamicScale = 1.0;
 
   function applyPixelRatio() {
     const dpr = window.devicePixelRatio || 1;
-    const cap = activeLevel === 'low' ? 1.0 : (activeLevel === 'med' ? 1.5 : 2.0);
+    const cap = activeLevel === 'low' ? 1.0 : (activeLevel === 'med' ? 1.5 : (isMobile ? 1.5 : 1.75));
     renderer.setPixelRatio(Math.max(0.65, Math.min(dpr, cap) * dynamicScale));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
   }
@@ -58,7 +58,7 @@ export function createRenderer(canvas) {
     } else if (level === 'med') {
       renderer.transmissionResolutionScale = 0.58;
     } else {
-      renderer.transmissionResolutionScale = isMobile ? 0.55 : 0.72;
+      renderer.transmissionResolutionScale = isMobile ? 0.52 : 0.62;
     }
     applyPixelRatio();
     renderer.shadowMap.needsUpdate = true;

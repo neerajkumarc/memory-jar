@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Debug-only: allow HTTP live-reload to Vite dev server (never included in release builds) -->
+    <application android:usesCleartextTraffic="true" />
+</manifest>

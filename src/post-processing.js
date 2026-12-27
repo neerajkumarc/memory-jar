@@ -139,9 +139,9 @@ export function createPostProcessing(renderer, scene, camera) {
   const gradePass = new ShaderPass(WarmGradeVignetteShader);
   composer.addPass(gradePass);
 
-  // Lightweight SMAAPass (far cheaper & cooler than 4x HalfFloat MSAA)
+  // Lightweight SMAAPass disabled by default (saves a full-screen edge pass for cooler running)
   const smaaPass = new SMAAPass();
-  smaaPass.enabled = true;
+  smaaPass.enabled = false;
   composer.addPass(smaaPass);
 
   let currentQuality = 'high';
@@ -162,7 +162,7 @@ export function createPostProcessing(renderer, scene, camera) {
     } else {
       bloomPass.enabled = true;
       gradePass.enabled = true;
-      smaaPass.enabled = true;
+      smaaPass.enabled = false;
     }
   }
 

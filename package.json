@@ -5,6 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
+    "dev:android": "JAVA_HOME=\"/Applications/Android Studio.app/Contents/jbr/Contents/Home\" cap run android --forwardPorts 5173:5173 --url http://localhost:5173",
+    "dev:ios": "cap run ios --url http://localhost:5173",
+    "open:android": "cap open android",
+    "open:ios": "cap open ios",
     "build": "vite build",
     "build:mobile": "vite build && cap sync",
     "preview": "vite preview --host 0.0.0.0",

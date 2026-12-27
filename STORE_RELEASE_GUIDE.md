@@ -6,7 +6,7 @@ This guide covers everything the owner needs to do once **App Name** and **App I
 
 - **Node.js**: 24+ (currently `v26.13.0`)
 - **iOS**: macOS with Xcode (currently `27.2`), iOS **16+** deployment target, **Swift Package Manager (SPM)** (no CocoaPods)
-- **Android**: Android Studio / OpenJDK 17+, `ANDROID_HOME` configured, Android **API 26+** (`minSdkVersion = 26`)
+- **Android**: Android Studio / **OpenJDK 21+** (Capacitor 9 requires Java 21; e.g. Android Studio's bundled JBR at `/Applications/Android Studio.app/Contents/jbr/Contents/Home`), `ANDROID_HOME` configured, Android **API 26+** (`minSdkVersion = 26`)
 
 ## 1. Initialize Capacitor 9 Projects
 

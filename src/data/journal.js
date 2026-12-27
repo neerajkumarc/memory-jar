@@ -562,14 +562,22 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
   }
 
   /**
-   * Trigger a browser download of the v2 `.zip` backup archive.
+   * Trigger a download (web) or native share sheet (iOS/Android) of the v2 `.zip` backup archive.
    */
   async function downloadBackup() {
     const blob = await exportBackupZip();
+    const filename = `memory-jar-backup-${currentTodayKey()}.zip`;
+    try {
+      const { shareBackupZip } = await import('../native/features.js');
+      const shared = await shareBackupZip(blob, filename);
+      if (shared) return;
+    } catch {
+      // fall through to browser download
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `memory-jar-backup-${currentTodayKey()}.zip`;
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     a.remove();

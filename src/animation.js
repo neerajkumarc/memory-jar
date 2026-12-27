@@ -558,6 +558,7 @@ export function createAnimationSystem(ctx) {
   /** Unscrew jar, lift the given sealed entry out, fly to camera & unfold into animSheet. */
   async function liftEntryFromJar(entry) {
     sound.play('glass_clink', 0.26);
+    import('./native/features.js').then((f) => f.hapticLightTap?.()).catch(() => {});
     jar.bump(0.75);
     notes.jostle(0.45);
     sound.play('lid_open');
@@ -961,6 +962,7 @@ export function createAnimationSystem(ctx) {
       }
       currentEntry = sealed;
       bus.emit(EVENTS.NOTE_SEALED, sealed);
+      import('./native/features.js').then((f) => f.hapticLightTap?.()).catch(() => {});
 
       // Crossfade editor -> lightweight 3D sheet starting at the EXACT same pose & size as .mj-page (zero jump!)
       const matched = getMatchedSheetPose();

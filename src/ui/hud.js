@@ -99,6 +99,20 @@ export function createHud({ root, onPick, onWrite, onCalendar, onMute, onExport,
   importInput.accept = '.zip,.json,application/zip,application/json';
   importInput.hidden = true;
 
+  const privacyBtn = document.createElement('button');
+  privacyBtn.type = 'button';
+  privacyBtn.className = 'mj-popover-item';
+  privacyBtn.setAttribute('role', 'menuitem');
+  privacyBtn.style.minHeight = '44px';
+  privacyBtn.textContent = 'Privacy Policy';
+  privacyBtn.addEventListener('click', () => {
+    setMenuOpen(false);
+    import('./privacy.js').then((m) => m.openPrivacyPolicy?.()).catch(() => {});
+  });
+
+  const divider3 = document.createElement('div');
+  divider3.className = 'mj-popover-divider';
+
   popover.appendChild(countLabel);
   popover.appendChild(divider);
   popover.appendChild(qualityBtn);
@@ -106,6 +120,83 @@ export function createHud({ root, onPick, onWrite, onCalendar, onMute, onExport,
   popover.appendChild(exportBtn);
   popover.appendChild(importBtn);
   popover.appendChild(importInput);
+  popover.appendChild(divider3);
+  popover.appendChild(privacyBtn);
+
+  // Native-only settings (strictly hidden on web)
+  import('../data/storage.js')
+    .then(async ({ isNative }) => {
+      if (!isNative()) return;
+      const features = await import('../native/features.js');
+      const nativeDiv = document.createElement('div');
+      nativeDiv.className = 'mj-popover-divider';
+      popover.appendChild(nativeDiv);
+
+      const remCfg = await features.getReminderConfig?.() ?? { enabled: false, hour: 20, minute: 0 };
+      const remBtn = document.createElement('button');
+      remBtn.type = 'button';
+      remBtn.className = 'mj-popover-item';
+      remBtn.style.minHeight = '44px';
+      remBtn.textContent = `Daily reminder: ${remCfg.enabled ? 'On' : 'Off'}`;
+
+      const timeInput = document.createElement('input');
+      timeInput.type = 'time';
+      timeInput.value = `${String(remCfg.hour).padStart(2, '0')}:${String(remCfg.minute).padStart(2, '0')}`;
+      timeInput.style.cssText = 'width:100%;min-height:44px;padding:6px 10px;border-radius:8px;border:1px solid rgba(46,36,27,0.18);background:#fff;color:#2e241b;font:inherit;';
+      timeInput.hidden = !remCfg.enabled;
+
+      remBtn.addEventListener('click', async () => {
+        const [h, m] = timeInput.value.split(':').map(Number);
+        const next = !remCfg.enabled;
+        const res = await features.setReminderEnabled?.(next, { hour: h || 20, minute: m || 0 });
+        if (next && res?.ok === false) {
+          toast('Notifications permission denied');
+          return;
+        }
+        remCfg.enabled = next;
+        remBtn.textContent = `Daily reminder: ${next ? 'On' : 'Off'}`;
+        timeInput.hidden = !next;
+      });
+      timeInput.addEventListener('change', async () => {
+        const [h, m] = timeInput.value.split(':').map(Number);
+        await features.updateReminderTime?.({ hour: h || 20, minute: m || 0 });
+      });
+
+      let lockOn = Boolean(await features.isAppLockEnabled?.());
+      const lockBtn = document.createElement('button');
+      lockBtn.type = 'button';
+      lockBtn.className = 'mj-popover-item';
+      lockBtn.style.minHeight = '44px';
+      lockBtn.textContent = `App lock (screen lock): ${lockOn ? 'On' : 'Off'}`;
+      lockBtn.addEventListener('click', async () => {
+        const next = !lockOn;
+        if (next) {
+          const ok = await features.unlockWithBiometrics?.();
+          if (ok === false) {
+            toast('Could not verify biometrics');
+            return;
+          }
+        }
+        lockOn = next;
+        await features.setAppLockEnabled?.(next);
+        lockBtn.textContent = `App lock (screen lock): ${next ? 'On' : 'Off'}`;
+      });
+
+      let hapticsOn = (await features.isHapticsEnabled?.()) !== false;
+      const hapBtn = document.createElement('button');
+      hapBtn.type = 'button';
+      hapBtn.className = 'mj-popover-item';
+      hapBtn.style.minHeight = '44px';
+      hapBtn.textContent = `Haptics: ${hapticsOn ? 'On' : 'Off'}`;
+      hapBtn.addEventListener('click', async () => {
+        hapticsOn = !hapticsOn;
+        await features.setHapticsEnabled?.(hapticsOn);
+        hapBtn.textContent = `Haptics: ${hapticsOn ? 'On' : 'Off'}`;
+      });
+
+      popover.append(remBtn, timeInput, lockBtn, hapBtn);
+    })
+    .catch(() => {});
 
   topRight.appendChild(calendarBtn);
   topRight.appendChild(muteBtn);

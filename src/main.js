@@ -315,12 +315,42 @@ async function boot() {
   const preventGesture = (e) => e.preventDefault();
   canvas.addEventListener('gesturestart', preventGesture, { passive: false });
 
+  // Native boot hooks (no-op on web)
+  import('./data/storage.js')
+    .then(async ({ isNative }) => {
+      if (!isNative()) return;
+      const features = await import('./native/features.js');
+      features.configureStatusBar?.();
+      features.hideSplashScreen?.();
+      features.initReminderTapListener?.(() => {
+        animation?.openEditor?.();
+      });
+      if (await features.isAppLockEnabled?.()) {
+        const { showLockScreen, hideLockScreen } = await import('./ui/lockScreen.js');
+        showLockScreen({
+          onUnlock: async () => {
+            const ok = await features.unlockWithBiometrics?.();
+            if (ok) hideLockScreen();
+          },
+        });
+      }
+    })
+    .catch(() => {});
+
   // Native platform lifecycle hooks (keyboard inset, back button, background/foreground)
   let nativePlatform = null;
   import('./native/platform.js')
     .then(async ({ initNativePlatform }) => {
       nativePlatform = await initNativePlatform({
         onBack: () => {
+          import('./ui/lockScreen.js')
+            .then((m) => { if (m.isLockScreenVisible?.()) return; })
+            .catch(() => {});
+          import('./ui/privacy.js')
+            .then((m) => {
+              if (m.isPrivacyPolicyOpen?.()) m.closePrivacyPolicy();
+            })
+            .catch(() => {});
           if (animation?.state?.get?.() !== 'IDLE') {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
             return true;
@@ -336,10 +366,41 @@ async function boot() {
           import('./ui/sound.js')
             .then((s) => s.pauseForBackground?.())
             .catch(() => {});
+          import('./native/features.js')
+            .then(async (f) => {
+              f.markAppBackgrounded?.();
+              if (await f.isAppLockEnabled?.()) {
+                const { showLockScreen, hideLockScreen } = await import('./ui/lockScreen.js');
+                showLockScreen({
+                  onUnlock: async () => {
+                    const ok = await f.unlockWithBiometrics?.();
+                    if (ok) hideLockScreen();
+                  },
+                });
+              }
+            })
+            .catch(() => {});
         },
         onForeground: () => {
           import('./ui/sound.js')
             .then((s) => s.resumeFromBackground?.())
+            .catch(() => {});
+          import('./native/features.js')
+            .then(async (f) => {
+              const lockOn = await f.isAppLockEnabled?.();
+              if (lockOn && (await f.shouldLockOnResume?.())) {
+                const { showLockScreen, hideLockScreen } = await import('./ui/lockScreen.js');
+                showLockScreen({
+                  onUnlock: async () => {
+                    const ok = await f.unlockWithBiometrics?.();
+                    if (ok) hideLockScreen();
+                  },
+                });
+              } else if (lockOn) {
+                const { hideLockScreen } = await import('./ui/lockScreen.js');
+                hideLockScreen();
+              }
+            })
             .catch(() => {});
           if (!document.hidden && !running) {
             running = true;

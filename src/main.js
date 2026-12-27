@@ -33,6 +33,9 @@ async function boot() {
       document.body.classList.add('scene-ready');
     });
   };
+  loadingManager.onProgress = (_url, loaded, total) => {
+    if (total > 0) loaderOverlay.setProgress?.(loaded / total);
+  };
   loadingManager.onLoad = markLoaded;
 
   const rendererCtrl = createRenderer(canvas);

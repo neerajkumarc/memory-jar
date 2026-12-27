@@ -14,11 +14,10 @@ export const PAGE = Object.freeze({
   lineHeight: 78,
 });
 
-const MAX_PHOTOS = 3;
+const MAX_PHOTOS = 8;
 const MAX_PHOTO_EDGE = 1600;
 const JPEG_QUALITY = 0.85;
 const AUTOSAVE_MS = 500;
-const PHOTO_TILTS = [-2.4, 1.8, -1.2];
 
 /**
  * Format YYYY-MM-DD in the user's local calendar without timezone shifting.
@@ -165,6 +164,7 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
   const fileInput = document.createElement('input');
   fileInput.type = 'file';
   fileInput.accept = 'image/*';
+  fileInput.multiple = true;
   fileInput.hidden = true;
 
   pageEl.appendChild(headerEl);
@@ -269,16 +269,24 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     }
   }
 
+  function isEditingSealedToday() {
+    const today = journal?.todayKey?.() ?? '';
+    return Boolean(currentEntry && currentEntry.sealedAt !== null && today && currentEntry.dateKey === today);
+  }
+
   function updateActionStates() {
     const photoCount = currentEntry?.photos?.length ?? 0;
     const hasContent = Boolean(textarea.value.trim()) || photoCount > 0;
     const disabled = !isEnabled || pendingPhotoDecode;
+    const editingToday = isEditingSealedToday();
 
     textarea.disabled = !isEnabled;
     closeBtn.disabled = disabled;
-    discardBtn.disabled = disabled;
+    discardBtn.hidden = editingToday;
+    discardBtn.disabled = disabled || editingToday;
     photoBtn.disabled = disabled || photoCount >= MAX_PHOTOS;
-    photoBtn.textContent = photoCount > 0 ? `Add photo (${photoCount}/${MAX_PHOTOS})` : 'Add photo';
+    photoBtn.textContent = photoCount > 0 ? `Photo (${photoCount}/${MAX_PHOTOS})` : 'Add photo';
+    sealBtn.textContent = editingToday ? 'Save note' : 'Fold it away';
     sealBtn.disabled = disabled || !hasContent;
     confirmCancelBtn.disabled = disabled;
     confirmOkBtn.disabled = disabled;
@@ -313,11 +321,21 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
         ? { x: 0.30, y: 0.78, scale: 0.34, rot: -3.0 }
         : { x: 0.70, y: 0.76, scale: 0.34, rot: 2.4 };
     }
-    return [
-      { x: 0.22, y: 0.79, scale: 0.28, rot: -3.4 },
-      { x: 0.50, y: 0.76, scale: 0.28, rot: 1.2 },
-      { x: 0.78, y: 0.80, scale: 0.28, rot: 2.8 },
-    ][idx % 3];
+    if (total === 3) {
+      return [
+        { x: 0.22, y: 0.79, scale: 0.28, rot: -3.4 },
+        { x: 0.50, y: 0.76, scale: 0.28, rot: 1.2 },
+        { x: 0.78, y: 0.80, scale: 0.28, rot: 2.8 },
+      ][idx];
+    }
+    const cols = 4;
+    const row = Math.floor(idx / cols);
+    const col = idx % cols;
+    const inRow = row === 0 ? Math.min(cols, total) : total - cols;
+    const xs = inRow === 1 ? [0.5] : Array.from({ length: inRow }, (_, i) => 0.2 + (0.6 * i) / (inRow - 1));
+    const y = row === 0 ? 0.69 : 0.84;
+    const rot = (idx % 2 === 0 ? -1 : 1) * (1.2 + (idx % 3) * 0.9);
+    return { x: xs[col], y, scale: 0.19, rot };
   }
 
   function renderPhotos() {
@@ -456,11 +474,16 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
 
   async function persistNow() {
     clearSaveTimer();
-    if (!currentEntry || currentEntry.sealedAt !== null) return;
+    if (!currentEntry) return;
     currentEntry.text = textarea.value;
     try {
-      await journal?.saveDraft?.(currentEntry);
-      onChange?.(currentEntry);
+      if (currentEntry.sealedAt === null) {
+        await journal?.saveDraft?.(currentEntry);
+        onChange?.(currentEntry);
+      } else if (isEditingSealedToday()) {
+        await journal?.updateSealedToday?.(currentEntry);
+        onChange?.(currentEntry);
+      }
     } catch (err) {
       console.warn('[editor] autosave failed', err);
     }
@@ -486,19 +509,25 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
   }
 
   async function handleFileSelected() {
-    const file = fileInput.files?.[0];
+    const files = Array.from(fileInput.files ?? []);
     fileInput.value = '';
-    if (!file || !currentEntry) return;
-    if ((currentEntry.photos?.length ?? 0) >= MAX_PHOTOS) return;
+    if (!files.length || !currentEntry) return;
+    const remaining = MAX_PHOTOS - (currentEntry.photos?.length ?? 0);
+    if (remaining <= 0) return;
 
     pendingPhotoDecode = true;
     updateActionStates();
     try {
-      const processed = await processPhotoFile(file);
-      currentEntry.photos = [...(currentEntry.photos ?? []), processed];
-      renderPhotos();
-      updateStatus();
-      await persistNow();
+      const added = [];
+      for (const file of files.slice(0, remaining)) {
+        added.push(await processPhotoFile(file));
+      }
+      if (added.length > 0) {
+        currentEntry.photos = [...(currentEntry.photos ?? []), ...added];
+        renderPhotos();
+        updateStatus();
+        await persistNow();
+      }
     } catch (err) {
       console.warn('[editor] photo attach failed', err);
       statusLine.textContent = 'Could not attach that photo';
@@ -513,13 +542,17 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     if (!isOpen) return;
     const vv = window.visualViewport;
     if (!vv) {
+      overlay.style.removeProperty('--vv-top');
       overlay.style.removeProperty('--vv-bottom');
       overlay.style.removeProperty('--vv-height');
+      overlay.classList.remove('is-keyboard-open');
       return;
     }
     const keyboardInset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+    overlay.style.setProperty('--vv-top', `${Math.max(0, vv.offsetTop)}px`);
     overlay.style.setProperty('--vv-bottom', `${keyboardInset}px`);
     overlay.style.setProperty('--vv-height', `${vv.height}px`);
+    overlay.classList.toggle('is-keyboard-open', keyboardInset > 80);
   }
 
   function handleVisibilityChange() {
@@ -553,8 +586,13 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     if (!isEnabled) return;
     setConfirmMode('discard');
   });
-  sealBtn.addEventListener('click', () => {
-    if (!isEnabled) return;
+  sealBtn.addEventListener('click', async () => {
+    if (!isEnabled || !currentEntry) return;
+    if (isEditingSealedToday()) {
+      await persistNow();
+      onSeal?.(currentEntry);
+      return;
+    }
     setConfirmMode('seal');
   });
   confirmCancelBtn.addEventListener('click', () => {
@@ -596,7 +634,15 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
 
     const today = journal?.todayKey?.() ?? '';
     dateEl.textContent = formatDateHeading(currentEntry.dateKey);
-    olderNoteEl.hidden = !(today && currentEntry.dateKey < today);
+    if (today && currentEntry.dateKey < today) {
+      olderNoteEl.hidden = false;
+      olderNoteEl.textContent = 'Unfinished note from earlier';
+    } else if (today && currentEntry.sealedAt !== null && currentEntry.dateKey === today) {
+      olderNoteEl.hidden = false;
+      olderNoteEl.textContent = 'Editing today\'s note';
+    } else {
+      olderNoteEl.hidden = true;
+    }
 
     textarea.value = currentEntry.text ?? '';
     setConfirmMode(null);
@@ -615,7 +661,7 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
   }
 
   function close() {
-    if (currentEntry && isOpen && currentEntry.sealedAt === null) {
+    if (currentEntry && isOpen && (currentEntry.sealedAt === null || isEditingSealedToday())) {
       void persistNow();
     }
     clearSaveTimer();
@@ -624,8 +670,10 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     overlay.hidden = true;
     overlay.style.opacity = '0';
     overlay.style.pointerEvents = 'none';
+    overlay.style.removeProperty('--vv-top');
     overlay.style.removeProperty('--vv-bottom');
     overlay.style.removeProperty('--vv-height');
+    overlay.classList.remove('is-keyboard-open');
     revokePhotoUrls();
   }
 

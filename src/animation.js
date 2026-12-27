@@ -6,6 +6,7 @@ import { renderPage } from './paper/pageTexture.js';
 import { createSheet } from './paper/sheet.js';
 import { createEditor } from './ui/editor.js';
 import { createReader } from './ui/reader.js';
+import { createCalendar } from './ui/calendar.js';
 import { createHud } from './ui/hud.js';
 import { createSound } from './ui/sound.js';
 
@@ -224,6 +225,7 @@ export function createAnimationSystem(ctx) {
   let hasSealedToday = false;
   let activeDraft = null;
   let currentEntry = null;
+  let editingFromJar = false;
   /** @type {any} */
   let idleSheet = null;
   /** @type {any} */
@@ -401,7 +403,27 @@ export function createAnimationSystem(ctx) {
 
   const reader = createReader({
     root,
+    journal,
     async onReturn(entry) { await handleReturn(entry); },
+    async onEdit(entry) {
+      if (inSequence || !sm.is(STATES.READING) || !entry) return;
+      if (entry.dateKey !== journal.todayKey()) return;
+      reader.close();
+      currentEntry = entry;
+      editingFromJar = true;
+      editor.open(entry);
+      editor.setOpacity(1);
+      editor.setEnabled(true);
+      sm.set(STATES.WRITING);
+      syncHud();
+    },
+  });
+
+  const calendar = createCalendar({
+    root,
+    todayKey: () => journal.todayKey(),
+    onOpenChange: (open) => hud.setCalendarExpanded(open),
+    onSelectEntry: (entry) => { void handlePickEntry(entry); },
   });
 
   const hud = createHud({
@@ -410,6 +432,15 @@ export function createAnimationSystem(ctx) {
     onQualityPref,
     onPick: () => { void handlePick(); },
     onWrite: () => { void handleOpenEditor(); },
+    onCalendar: async () => {
+      if (inSequence || !sm.is(STATES.IDLE)) return;
+      if (calendar.isOpen()) {
+        calendar.close();
+        return;
+      }
+      const entries = isDemoMode ? demoEntries : await journal.getSealedEntries();
+      calendar.open(entries);
+    },
     onMute: (m) => {
       sound.setMuted(m);
       bus.emit(EVENTS.MUTE_CHANGED, m);
@@ -467,21 +498,183 @@ export function createAnimationSystem(ctx) {
     };
   }
 
+  /** Unscrew jar, lift the given sealed entry out, fly to camera & unfold into animSheet. */
+  async function liftEntryFromJar(entry) {
+    sound.play('glass_clink', 0.26);
+    jar.bump(0.75);
+    notes.jostle(0.45);
+    sound.play('lid_open');
+    await awaitAnim(jar.openLid());
+
+    notes.jostle(0.35);
+    const packet = notes.lift(entry.id);
+    const pageCanvas = await renderPage(entry);
+    removeAnimSheet();
+    animSheet = createSheet(pageCanvas, { segX: 28, segY: 38 });
+    animSheet.setFold(1);
+    animSheet.mesh.scale.setScalar(0.32);
+    animSheet.mesh.visible = false;
+    scene.add(animSheet.mesh);
+
+    if (packet) {
+      scene.add(packet);
+      const startP = packet.position.clone();
+      const midP = new THREE.Vector3(0, jar.mouth.y + 0.12, 0);
+      const endP = new THREE.Vector3(0, jar.mouth.y + 0.55, 0.35);
+      await awaitAnim(tweenArc(packet, startP, midP, endP, 0.9, { ease: 'power2.out' }));
+      animSheet.mesh.position.copy(packet.position);
+      animSheet.mesh.rotation.copy(packet.rotation);
+      packet.removeFromParent();
+      if (packet.material && !Array.isArray(packet.material)) packet.material.dispose();
+    } else {
+      animSheet.mesh.position.set(0, jar.mouth.y + 0.4, 0.2);
+    }
+
+    const matched = getMatchedSheetPose();
+    animSheet.mesh.visible = true;
+    sound.play('paper_open');
+    const unfold = { t: 1 };
+    const flyTl = gsap.timeline();
+    flyTl.to(animSheet.mesh.position, { x: matched.sheetPos.x, y: matched.sheetPos.y, z: matched.sheetPos.z, duration: 0.9, ease: 'power2.inOut' }, 0);
+    flyTl.to(animSheet.mesh.rotation, { x: matched.sheetRot.x, y: matched.sheetRot.y, z: matched.sheetRot.z, duration: 0.9, ease: 'power2.inOut' }, 0);
+    flyTl.to(animSheet.mesh.scale, { x: matched.sheetScale, y: matched.sheetScale, z: matched.sheetScale, duration: 0.9, ease: 'power2.inOut' }, 0);
+    flyTl.to(unfold, { t: 0, duration: 0.9, ease: 'power2.out', onUpdate: () => animSheet?.setFold(unfold.t) }, 0.15);
+    await Promise.all([tweenCamera(matched.camPos, matched.camTarget, 0.9), awaitAnim(flyTl)]);
+  }
+
+  /** Swap folded animSheet to the real rounded folded-packet mesh and arc it into the jar mouth. */
+  async function arcPacketIntoJar(id, startPos, startRot, duration = 0.72) {
+    const packet = notes.createPacketMesh(id);
+    packet.position.copy(startPos);
+    if (startRot) packet.rotation.copy(startRot);
+    scene.add(packet);
+
+    const endPos = new THREE.Vector3(0, jar.mouth.y + 0.08, 0);
+    const midPos = new THREE.Vector3(
+      startPos.x * 0.45,
+      Math.max(startPos.y, jar.mouth.y) + 0.55,
+      startPos.z * 0.45 + 0.35,
+    );
+    const tl = gsap.timeline();
+    tl.add(tweenArc(packet, startPos.clone(), midPos, endPos, duration, { ease: 'power2.inOut' }), 0);
+    tl.to(packet.rotation, {
+      x: -Math.PI * 0.5,
+      y: packet.rotation.y + 0.45,
+      z: 0.15,
+      duration,
+      ease: 'power2.inOut',
+    }, 0);
+    await awaitAnim(tl);
+    packet.removeFromParent();
+    if (packet.material && !Array.isArray(packet.material)) packet.material.dispose();
+  }
+
+  /** Fold an edited sealed note back into the jar, settle it, and screw the lid closed. */
+  async function returnEditedEntryToJar(entry) {
+    sm.set(STATES.RETURNING);
+    editor.setEnabled(false);
+    syncHud();
+
+    if (prefersReducedMotion()) {
+      editor.close();
+      notes.settle(entry.id, entry.rest);
+      await awaitAnim(jar.closeLid());
+    } else {
+      const matched = getMatchedSheetPose();
+      const pageCanvas = await renderPage(entry);
+      removeAnimSheet();
+      animSheet = createSheet(pageCanvas, { segX: 28, segY: 38 });
+      animSheet.setFold(0);
+      animSheet.mesh.position.copy(matched.sheetPos);
+      animSheet.mesh.rotation.copy(matched.sheetRot);
+      animSheet.mesh.scale.setScalar(matched.sheetScale);
+      scene.add(animSheet.mesh);
+
+      const fade = { v: 1 };
+      await awaitAnim(gsap.to(fade, { v: 0, duration: 0.24, onUpdate: () => editor.setOpacity(fade.v) }));
+      editor.close();
+
+      const camBack = tweenCamera(basePose.position, basePose.target, 0.78);
+      sound.play('paper_fold', 0.35);
+      const fold = { t: 0 };
+      const tl = gsap.timeline();
+      tl.to(fold, { t: 1, duration: 0.68, ease: 'power1.inOut', onUpdate: () => animSheet?.setFold(fold.t) }, 0);
+      tl.to(animSheet.mesh.scale, { x: 0.34, y: 0.34, z: 0.34, duration: 0.62, ease: 'power2.inOut' }, 0.08);
+      await awaitAnim(tl);
+
+      const dropStart = animSheet.mesh.position.clone();
+      const dropRot = animSheet.mesh.rotation.clone();
+      removeAnimSheet();
+      await Promise.all([camBack, arcPacketIntoJar(entry.id, dropStart, dropRot, 0.72)]);
+
+      sound.play('paper_settle');
+      if (entry.rest) notes.settle(entry.id, entry.rest);
+      else {
+        const rest = await notes.drop(entry.id, { startPos: { x: 0, y: jar.mouth.y - 0.04, z: 0 } });
+        if (!isDemoMode) await journal.saveRest(entry.id, rest);
+      }
+
+      await awaitAnim(jar.closeLid({ onScrewStart: () => sound.play('lid_close') }));
+    }
+
+    currentEntry = null;
+    await refreshMeta();
+    sm.set(STATES.IDLE);
+    inPaperView = false;
+    panX = 0;
+    panTargetX = 0;
+    panVelocityX = 0;
+    await syncIdleSheetVisibility();
+    syncHud();
+  }
+
   async function handleOpenEditor() {
     if (inSequence || !sm.is(STATES.IDLE)) return;
-    if (!isDemoMode && hasSealedToday && !activeDraft) {
-      hud.toast('Come back tomorrow');
-      return;
-    }
     inSequence = true;
     inPaperView = true;
     try {
+      let entry;
+      if (isDemoMode) {
+        entry = { id: `demo-draft-${Date.now()}`, dateKey: journal.todayKey(), createdAt: Date.now(), sealedAt: null, text: '', photos: [], rest: null };
+      } else if (hasSealedToday && !activeDraft) {
+        entry = await journal.getTodaySealed();
+        if (entry) {
+          // Today's note is already inside the jar: unscrew lid and lift it out!
+          editingFromJar = true;
+          currentEntry = entry;
+          sm.set(STATES.PICKING);
+          syncHud();
+
+          if (!prefersReducedMotion()) {
+            await liftEntryFromJar(entry);
+          }
+
+          editor.open(entry);
+          editor.setOpacity(prefersReducedMotion() ? 1 : 0);
+          editor.setEnabled(true);
+          if (!prefersReducedMotion()) {
+            const fade = { v: 0 };
+            await awaitAnim(gsap.to(fade, {
+              v: 1,
+              duration: 0.26,
+              ease: 'power1.out',
+              onUpdate: () => editor.setOpacity(fade.v),
+            }));
+            removeAnimSheet();
+          }
+          sm.set(STATES.WRITING);
+          syncHud();
+          return;
+        }
+        entry = await journal.getActiveDraft();
+      } else {
+        entry = await journal.getActiveDraft();
+      }
+
+      editingFromJar = false;
       sound.play('paper_grab');
       sm.set(STATES.WRITING);
       syncHud();
-      const entry = isDemoMode
-        ? { id: `demo-draft-${Date.now()}`, dateKey: journal.todayKey(), createdAt: Date.now(), sealedAt: null, text: '', photos: [], rest: null }
-        : await journal.getActiveDraft();
       currentEntry = entry;
       await ensureIdleSheet(entry);
 
@@ -539,8 +732,18 @@ export function createAnimationSystem(ctx) {
     inSequence = true;
     try {
       const entry = editor.getEntry();
-      if (!isDemoMode && entry && entry.sealedAt === null && ((entry.text ?? '').trim() || entry.photos?.length)) {
-        await journal.saveDraft(entry);
+      const wasFromJar = editingFromJar;
+      editingFromJar = false;
+      if (!isDemoMode && entry) {
+        if (entry.sealedAt === null && ((entry.text ?? '').trim() || entry.photos?.length)) {
+          await journal.saveDraft(entry);
+        } else if (entry.sealedAt !== null && entry.dateKey === journal.todayKey()) {
+          await journal.updateSealedToday(entry);
+        }
+      }
+      if (wasFromJar && entry) {
+        await returnEditedEntryToJar(entry);
+        return;
       }
       const matched = getMatchedSheetPose();
       if (entry) {
@@ -628,6 +831,34 @@ export function createAnimationSystem(ctx) {
   async function handleSeal(entry) {
     if (inSequence || (!sm.is(STATES.WRITING) && !sm.is(STATES.IDLE))) return;
     if (!entry?.id) return;
+    // Editing today's already-sealed note: save changes and return smoothly without duplicating it in the jar.
+    if (!isDemoMode && entry.sealedAt !== null && entry.dateKey === journal.todayKey()) {
+      inSequence = true;
+      try {
+        const updated = await journal.updateSealedToday(entry);
+        const wasFromJar = editingFromJar;
+        editingFromJar = false;
+        if (wasFromJar) {
+          await returnEditedEntryToJar(updated);
+        } else {
+          editor.close();
+          currentEntry = null;
+          await refreshMeta();
+          await tweenCamera(basePose.position, basePose.target, 0.65);
+          sm.set(STATES.IDLE);
+          inPaperView = false;
+          panX = 0;
+          panTargetX = 0;
+          panVelocityX = 0;
+          await syncIdleSheetVisibility();
+          syncHud();
+        }
+        hud.toast('Note updated');
+      } finally {
+        inSequence = false;
+      }
+      return;
+    }
     inSequence = true;
     try {
       sm.set(STATES.SEALING);
@@ -667,25 +898,21 @@ export function createAnimationSystem(ctx) {
         const rest = await notes.drop(sealed.id, { startPos: { x: 0, y: 1.8, z: 0 } });
         if (!isDemoMode) await journal.saveRest(sealed.id, rest);
       } else {
-        // Lid unscrews to oak sill while note folds & drops in under physics
+        // Lid unscrews to oak sill while note folds into a packet & drops in under physics
         sound.play('lid_open');
         const lidOpen = jar.openLid();
         sound.play('paper_fold');
         const foldState = { t: 0 };
         const tl = gsap.timeline();
-        tl.to(foldState, { t: 1, duration: 1.25, ease: 'power1.inOut', onUpdate: () => animSheet?.setFold(foldState.t) }, 0);
-        tl.to(animSheet.mesh.scale, { x: 0.34, y: 0.34, z: 0.34, duration: 0.9, ease: 'power2.inOut' }, 0.35);
-        tl.add(tweenArc(
-          animSheet.mesh,
-          matched.sheetPos.clone(),
-          new THREE.Vector3(0, 2.82, 0.9),
-          new THREE.Vector3(0, jar.mouth.y + 0.08, 0),
-          1.15,
-        ), 0.72);
-        tl.to(animSheet.mesh.rotation, { x: -Math.PI * 0.5, y: 0.2, z: 0, duration: 1.0, ease: 'power2.inOut' }, 0.72);
-        await Promise.all([camBackPromise, awaitAnim(lidOpen), awaitAnim(tl)]);
+        tl.to(foldState, { t: 1, duration: 0.78, ease: 'power1.inOut', onUpdate: () => animSheet?.setFold(foldState.t) }, 0);
+        tl.to(animSheet.mesh.scale, { x: 0.34, y: 0.34, z: 0.34, duration: 0.68, ease: 'power2.inOut' }, 0.12);
+        await awaitAnim(tl);
 
+        const dropStart = animSheet.mesh.position.clone();
+        const dropRot = animSheet.mesh.rotation.clone();
         removeAnimSheet();
+        await Promise.all([camBackPromise, awaitAnim(lidOpen), arcPacketIntoJar(sealed.id, dropStart, dropRot, 0.78)]);
+
         sound.play('paper_settle');
         const rest = await notes.drop(sealed.id, { startPos: { x: (Math.random() - 0.5) * 0.14, y: jar.mouth.y - 0.02, z: (Math.random() - 0.5) * 0.14 } });
         if (!isDemoMode) await journal.saveRest(sealed.id, rest);
@@ -706,22 +933,10 @@ export function createAnimationSystem(ctx) {
     }
   }
 
-  async function handlePick() {
-    if (inSequence || !sm.is(STATES.IDLE)) return;
-    if (sealedCount <= 0) {
-      hud.toast('The jar is empty');
-      return;
-    }
+  async function handlePickEntry(picked) {
+    if (inSequence || !sm.is(STATES.IDLE) || !picked) return;
     inSequence = true;
     try {
-      const picked = isDemoMode
-        ? demoEntries[Math.floor(Math.random() * demoEntries.length)]
-        : await journal.pickRandom();
-      if (!picked) {
-        hud.toast('The jar is empty');
-        return;
-      }
-
       sm.set(STATES.PICKING);
       inPaperView = true;
       currentEntry = picked;
@@ -736,49 +951,9 @@ export function createAnimationSystem(ctx) {
         return;
       }
 
-      // 1) Lid unscrews rotating upward & sets down on the oak sill
-      sound.play('glass_clink', 0.26);
-      jar.bump(0.75);
-      sound.play('lid_open');
-      await awaitAnim(jar.openLid());
+      await liftEntryFromJar(picked);
 
-      // 2) Chosen note travels up through neck along a curve, flies toward camera & unfolds
-      notes.jostle(0.55);
-      const packet = notes.lift(picked.id);
-      const pageCanvas = await renderPage(picked);
-      removeAnimSheet();
-      animSheet = createSheet(pageCanvas, { segX: 28, segY: 38 });
-      animSheet.setFold(1);
-      animSheet.mesh.scale.setScalar(0.32);
-      animSheet.mesh.visible = false;
-      scene.add(animSheet.mesh);
-
-      if (packet) {
-        scene.add(packet);
-        const startP = packet.position.clone();
-        const midP = new THREE.Vector3(0, jar.mouth.y + 0.12, 0);
-        const endP = new THREE.Vector3(0, jar.mouth.y + 0.55, 0.35);
-        await awaitAnim(tweenArc(packet, startP, midP, endP, 0.9, { ease: 'power2.out' }));
-        animSheet.mesh.position.copy(packet.position);
-        animSheet.mesh.rotation.copy(packet.rotation);
-        packet.removeFromParent();
-        if (packet.material && !Array.isArray(packet.material)) packet.material.dispose();
-      } else {
-        animSheet.mesh.position.set(0, jar.mouth.y + 0.4, 0.2);
-      }
-
-      const matched = getMatchedSheetPose();
-      animSheet.mesh.visible = true;
-      sound.play('paper_open');
-      const unfold = { t: 1 };
-      const flyTl = gsap.timeline();
-      flyTl.to(animSheet.mesh.position, { x: matched.sheetPos.x, y: matched.sheetPos.y, z: matched.sheetPos.z, duration: 0.9, ease: 'power2.inOut' }, 0);
-      flyTl.to(animSheet.mesh.rotation, { x: matched.sheetRot.x, y: matched.sheetRot.y, z: matched.sheetRot.z, duration: 0.9, ease: 'power2.inOut' }, 0);
-      flyTl.to(animSheet.mesh.scale, { x: matched.sheetScale, y: matched.sheetScale, z: matched.sheetScale, duration: 0.9, ease: 'power2.inOut' }, 0);
-      flyTl.to(unfold, { t: 0, duration: 0.9, ease: 'power2.out', onUpdate: () => animSheet?.setFold(unfold.t) }, 0.15);
-      await Promise.all([tweenCamera(matched.camPos, matched.camTarget, 0.9), awaitAnim(flyTl)]);
-
-      // 3) Seamless crossfade to crisp selectable HTML reader (exact same screen rectangle!)
+      // Seamless crossfade to crisp selectable HTML reader
       reader.open(picked);
       reader.setOpacity(0);
       const fade = { v: 0 };
@@ -790,6 +965,22 @@ export function createAnimationSystem(ctx) {
     } finally {
       inSequence = false;
     }
+  }
+
+  async function handlePick() {
+    if (inSequence || !sm.is(STATES.IDLE)) return;
+    if (sealedCount <= 0) {
+      hud.toast('The jar is empty');
+      return;
+    }
+    const picked = isDemoMode
+      ? demoEntries[Math.floor(Math.random() * demoEntries.length)]
+      : await journal.pickRandom();
+    if (!picked) {
+      hud.toast('The jar is empty');
+      return;
+    }
+    await handlePickEntry(picked);
   }
 
   async function handleReturn(entry) {
@@ -824,18 +1015,15 @@ export function createAnimationSystem(ctx) {
         sound.play('paper_fold', 0.35);
         const fold = { t: 0 };
         const tl = gsap.timeline();
-        tl.to(fold, { t: 1, duration: 0.9, ease: 'power1.inOut', onUpdate: () => animSheet?.setFold(fold.t) }, 0);
-        tl.to(animSheet.mesh.scale, { x: 0.32, y: 0.32, z: 0.32, duration: 0.8, ease: 'power2.inOut' }, 0.25);
-        tl.add(tweenArc(
-          animSheet.mesh,
-          matched.sheetPos.clone(),
-          new THREE.Vector3(0, 2.65, 0.9),
-          new THREE.Vector3(0, jar.mouth.y + 0.08, 0),
-          0.95,
-        ), 0.3);
-        await Promise.all([camBack, awaitAnim(tl)]);
+        tl.to(fold, { t: 1, duration: 0.68, ease: 'power1.inOut', onUpdate: () => animSheet?.setFold(fold.t) }, 0);
+        tl.to(animSheet.mesh.scale, { x: 0.34, y: 0.34, z: 0.34, duration: 0.62, ease: 'power2.inOut' }, 0.08);
+        await awaitAnim(tl);
 
+        const dropStart = animSheet.mesh.position.clone();
+        const dropRot = animSheet.mesh.rotation.clone();
         removeAnimSheet();
+        await Promise.all([camBack, arcPacketIntoJar(target.id, dropStart, dropRot, 0.72)]);
+
         sound.play('paper_settle');
         if (target.rest) notes.settle(target.id, target.rest);
         else {
@@ -921,10 +1109,6 @@ export function createAnimationSystem(ctx) {
     const hitJar = raycaster.intersectObject(jar.wobblePivot, true).length > 0;
 
     canvas.style.cursor = (hitPaper || hitSparePaper || hitPencil || hitLantern || hitJar) ? 'pointer' : 'default';
-    if (hitJar && !wasHoveringJar && performance.now() - lastHoverAt > 850) {
-      lastHoverAt = performance.now();
-      jar.bump(0.32);
-    }
     wasHoveringJar = hitJar;
   }
 
@@ -1040,6 +1224,7 @@ export function createAnimationSystem(ctx) {
     const flicker = lighting.update(dt, reduced);
     environment.update(dt, smoothPX, smoothPY, flicker, reduced);
     jar.update(dt, reduced);
+    notes.setWobble?.(jar.wobblePivot.rotation.z);
     notes.update(dt);
     dust.update(dt, reduced);
   }
@@ -1049,12 +1234,14 @@ export function createAnimationSystem(ctx) {
     camTweenActive ||
     isPanning ||
     Math.abs(panTargetX - panX) > 0.002 ||
+    Boolean(jar.isWobbling?.()) ||
     notes.isActive?.() ||
     sm.isTransitioning?.() ||
     Boolean(lighting.isLanternTransitioning?.());
 
   const needsShadowUpdate = () =>
     inSequence ||
+    Boolean(jar.isWobbling?.()) ||
     notes.isActive?.() ||
     sm.isTransitioning?.();
 
@@ -1109,6 +1296,7 @@ export function createAnimationSystem(ctx) {
       dust.dispose();
       editor.dispose();
       reader.dispose();
+      calendar.dispose();
       hud.dispose();
     },
   };

@@ -85,10 +85,10 @@ export const STATES = Object.freeze({
 export const TRANSITIONS = Object.freeze({
   BOOT: ['IDLE'],
   IDLE: ['WRITING', 'SEALING', 'PICKING'],
-  WRITING: ['IDLE', 'SEALING'],
+  WRITING: ['IDLE', 'SEALING', 'RETURNING'],
   SEALING: ['IDLE'],
-  PICKING: ['READING', 'IDLE'],
-  READING: ['RETURNING'],
+  PICKING: ['READING', 'WRITING', 'IDLE'],
+  READING: ['WRITING', 'RETURNING'],
   RETURNING: ['IDLE'],
 });
 

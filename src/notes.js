@@ -205,13 +205,17 @@ export function createNotes({ physics, scene, loadingManager }) {
   const tmpScale = new THREE.Vector3();
   const tmpMat = new THREE.Matrix4();
 
+  const notesGroup = new THREE.Group();
+  notesGroup.name = 'jar-notes-group';
+  scene.add(notesGroup);
+
   for (let i = 0; i < MAX_VISIBLE; i++) {
     instancedMesh.setMatrixAt(i, zeroMatrix);
     instancedMesh.setColorAt(i, new THREE.Color(PAPER_COLORS[i % PAPER_COLORS.length]));
   }
   instancedMesh.instanceMatrix.needsUpdate = true;
   if (instancedMesh.instanceColor) instancedMesh.instanceColor.needsUpdate = true;
-  scene.add(instancedMesh);
+  notesGroup.add(instancedMesh);
 
   const activeMaterial = paperMaterial.clone();
   const activeMesh = new THREE.Mesh(geometry, activeMaterial);
@@ -219,7 +223,7 @@ export function createNotes({ physics, scene, loadingManager }) {
   activeMesh.castShadow = true;
   activeMesh.receiveShadow = true;
   activeMesh.visible = false;
-  scene.add(activeMesh);
+  notesGroup.add(activeMesh);
 
   /** @type {Map<string, any>} */
   const records = new Map();
@@ -372,19 +376,20 @@ export function createNotes({ physics, scene, loadingManager }) {
     const pick = list.slice(0, Math.min(10, list.length));
     for (const rec of pick) {
       removeStaticBody(rec);
+      const s = strength * 0.4;
       const body = physics.addDynamicPacket(
         { x: rec.rest.p[0], y: rec.rest.p[1], z: rec.rest.p[2] },
         { x: rec.rest.q[0], y: rec.rest.q[1], z: rec.rest.q[2], w: rec.rest.q[3] },
         {
           linvel: {
-            x: (Math.random() - 0.5) * 0.45 * strength,
-            y: (0.4 + Math.random() * 0.45) * strength,
-            z: (Math.random() - 0.5) * 0.45 * strength,
+            x: (Math.random() - 0.5) * 0.45 * s,
+            y: (0.4 + Math.random() * 0.45) * s,
+            z: (Math.random() - 0.5) * 0.45 * s,
           },
           angvel: {
-            x: (Math.random() - 0.5) * 1.8 * strength,
-            y: (Math.random() - 0.5) * 1.4 * strength,
-            z: (Math.random() - 0.5) * 1.8 * strength,
+            x: (Math.random() - 0.5) * 1.8 * s,
+            y: (Math.random() - 0.5) * 1.4 * s,
+            z: (Math.random() - 0.5) * 1.8 * s,
           },
         },
       );
@@ -734,15 +739,29 @@ export function createNotes({ physics, scene, loadingManager }) {
     }
   }
 
+  function createPacketMesh(id) {
+    const rec = records.get(id);
+    const mat = paperMaterial.clone();
+    mat.color.copy(rec ? rec.color : getPaperTint(id));
+    const mesh = new THREE.Mesh(geometry, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
   return {
     MAX_VISIBLE,
     buildDemoEntries,
     restore,
     drop,
     lift,
+    createPacketMesh,
     settle,
     stir: () => jostle(0.85),
     jostle,
+    setWobble(angleZ) {
+      notesGroup.rotation.z = angleZ;
+    },
     update,
     isActive: () => Boolean(activeDrop) || wokenBodies.length > 0 || stirTime > 0,
     dispose() {
@@ -752,6 +771,7 @@ export function createNotes({ physics, scene, loadingManager }) {
       records.clear();
       instancedMesh.removeFromParent();
       activeMesh.removeFromParent();
+      notesGroup.removeFromParent();
       geometry.dispose();
       paperMaterial.dispose();
       activeMaterial.dispose();

@@ -338,6 +338,49 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
   }
 
   /**
+   * Return today's sealed note if one exists (editable until the day is over).
+   * @returns {Promise<Entry | null>}
+   */
+  async function getTodaySealed() {
+    const db = await init();
+    const matches = await getEntriesByDate(db, currentTodayKey());
+    const sealed = matches
+      .filter((e) => e.sealedAt !== null)
+      .sort((a, b) => (b.sealedAt ?? 0) - (a.sealedAt ?? 0));
+    return sealed.length > 0 ? cloneEntry(sealed[0]) : null;
+  }
+
+  /**
+   * Update today's already-sealed note. Refuses to edit notes from past days.
+   * @param {Entry} entry
+   * @returns {Promise<Entry>}
+   */
+  async function updateSealedToday(entry) {
+    if (!entry || !entry.id) throw new Error('Invalid entry');
+    const today = currentTodayKey();
+    if (entry.dateKey !== today) {
+      throw new Error('Only today\'s note can be edited');
+    }
+    const db = await init();
+    const existing = await getEntry(db, entry.id);
+    if (!existing) {
+      throw new Error(`Entry not found: ${entry.id}`);
+    }
+    if (existing.dateKey !== today) {
+      throw new Error('Only today\'s note can be edited');
+    }
+    const updated = cloneEntry({
+      ...existing,
+      text: entry.text ?? '',
+      photos: Array.isArray(entry.photos) ? entry.photos : [],
+      sealedAt: existing.sealedAt ?? Date.now(),
+    });
+    await putEntry(db, updated);
+    bus?.emit?.(EVENTS.DRAFT_SAVED, updated);
+    return updated;
+  }
+
+  /**
    * Save an unsealed draft. Throws if the entry is already sealed.
    * @param {Entry} entry
    * @returns {Promise<Entry>}
@@ -653,6 +696,8 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
     getActiveDraft,
     getStoredDraft,
     hasSealedToday,
+    getTodaySealed,
+    updateSealedToday,
     saveDraft,
     seal,
     saveRest,

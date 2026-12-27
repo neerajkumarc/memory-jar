@@ -1160,11 +1160,12 @@ export function createEnvironment(scene, renderer, loadingManager) {
   group.add(extraPaperShadow);
 
   // Yellow wooden pencil with brass ferrule & pink eraser (clickable to write!)
+  // Positioned forward of lidRestSpot so the unscrewed lid rests on clear wood with zero clipping.
   const pencil = createYellowPencilProp(shadowTex);
-  pencil.group.position.set(1.06, 0.036 * 0.88, 1.04);
-  pencil.group.rotation.y = 1.18;
-  pencil.shadow.position.set(1.09, 0.0018, 1.07);
-  pencil.shadow.rotation.y = 1.18;
+  pencil.group.position.set(1.42, 0.036 * 0.88, 1.18);
+  pencil.group.rotation.y = 0.25;
+  pencil.shadow.position.set(1.45, 0.0018, 1.21);
+  pencil.shadow.rotation.y = 0.25;
   group.add(pencil.shadow, pencil.group);
 
   scene.add(group);

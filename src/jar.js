@@ -989,6 +989,7 @@ export function createJar(loadingManager, opts = {}) {
     openLid,
     closeLid,
     bump,
+    isWobbling: () => Math.abs(wobbleAngZ) > 0.0005 || Math.abs(wobbleVelZ) > 0.002,
     setYear: updateTagYear,
     getYear: () => currentTagYear,
     setQuality,

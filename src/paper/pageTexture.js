@@ -154,7 +154,7 @@ function wrapText(ctx, text, maxWidth) {
  */
 export function measurePage(entry) {
   const text = entry?.text ?? '';
-  const photoCount = Array.isArray(entry?.photos) ? Math.min(entry.photos.length, 3) : 0;
+  const photoCount = Array.isArray(entry?.photos) ? Math.min(entry.photos.length, 8) : 0;
   const textBottom = photoCount > 0 ? PAGE.textBottomWithPhotos : PAGE.textBottomNoPhotos;
   const maxLines = Math.floor((textBottom - PAGE.textTop) / PAGE.lineHeight);
   const maxWidth = PAGE.width - 2 * PAGE.marginX;
@@ -448,7 +448,7 @@ function drawTapeStrip(ctx, x, y, w, h, angle) {
  * @param {{ blob: Blob }[]} photos
  */
 async function drawPhotos(ctx, photos) {
-  const list = photos.slice(0, 3);
+  const list = photos.slice(0, 8);
   const count = list.length;
   if (count === 0) return;
 
@@ -472,7 +472,7 @@ async function drawPhotos(ctx, photos) {
       { cx: PAGE.width / 2 - frameW / 2 - gap / 2, cy: centerY - 6, frameW, frameH, rot: -0.04 },
       { cx: PAGE.width / 2 + frameW / 2 + gap / 2, cy: centerY + 10, frameW, frameH, rot: 0.032 },
     ];
-  } else {
+  } else if (count === 3) {
     const frameW = Math.min(380, Math.floor((maxInnerW - 56) / 3));
     const frameH = Math.min(440, areaHeight - 90);
     const gap = 28;
@@ -481,6 +481,24 @@ async function drawPhotos(ctx, photos) {
       { cx: PAGE.width / 2, cy: centerY - 14, frameW, frameH, rot: 0.015 },
       { cx: PAGE.width / 2 + frameW + gap, cy: centerY + 16, frameW, frameH, rot: 0.048 },
     ];
+  } else {
+    const cols = 4;
+    const rows = 2;
+    const gapX = 22;
+    const gapY = 24;
+    const frameW = Math.min(280, Math.floor((maxInnerW - gapX * (cols - 1)) / cols));
+    const frameH = Math.min(275, Math.floor((areaHeight - gapY) / rows));
+    const rowWidth = (n) => n * frameW + (n - 1) * gapX;
+    slots = [];
+    for (let i = 0; i < count; i++) {
+      const r = Math.floor(i / cols);
+      const c = i % cols;
+      const itemsInRow = r === 0 ? Math.min(cols, count) : count - cols;
+      const startX = PAGE.width / 2 - rowWidth(itemsInRow) / 2 + frameW / 2;
+      const cy = areaTop + frameH / 2 + r * (frameH + gapY) + 12;
+      const tilt = ((i % 2 === 0 ? -1 : 1) * (0.022 + (i % 3) * 0.012));
+      slots.push({ cx: startX + c * (frameW + gapX), cy, frameW, frameH, rot: tilt });
+    }
   }
 
   for (let i = 0; i < count; i++) {
@@ -659,7 +677,7 @@ export async function renderPage(entry) {
   // 6) Barely perceptible pre-creased tri-fold memory lines
   drawPreCreases(ctx);
 
-  const photos = Array.isArray(entry?.photos) ? entry.photos.slice(0, 3) : [];
+  const photos = Array.isArray(entry?.photos) ? entry.photos.slice(0, 8) : [];
   const hasPhotos = photos.length > 0;
   const textBottom = hasPhotos ? PAGE.textBottomWithPhotos : PAGE.textBottomNoPhotos;
 

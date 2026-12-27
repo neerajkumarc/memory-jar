@@ -4,11 +4,35 @@ import { formatDateHeading } from './editor.js';
 
 const PHOTO_TILTS = [-2.4, 1.8, -1.2];
 
+function defaultPhotoPlacement(idx, total) {
+  if (total === 1) return { x: 0.5, y: 0.77, scale: 0.42, rot: -2.2 };
+  if (total === 2) {
+    return idx === 0
+      ? { x: 0.30, y: 0.78, scale: 0.34, rot: -3.0 }
+      : { x: 0.70, y: 0.76, scale: 0.34, rot: 2.4 };
+  }
+  if (total === 3) {
+    return [
+      { x: 0.22, y: 0.79, scale: 0.28, rot: -3.4 },
+      { x: 0.50, y: 0.76, scale: 0.28, rot: 1.2 },
+      { x: 0.78, y: 0.80, scale: 0.28, rot: 2.8 },
+    ][idx];
+  }
+  const cols = 4;
+  const row = Math.floor(idx / cols);
+  const col = idx % cols;
+  const inRow = row === 0 ? Math.min(cols, total) : total - cols;
+  const xs = inRow === 1 ? [0.5] : Array.from({ length: inRow }, (_, i) => 0.2 + (0.6 * i) / (inRow - 1));
+  const y = row === 0 ? 0.69 : 0.84;
+  const rot = (idx % 2 === 0 ? -1 : 1) * (1.2 + (idx % 3) * 0.9);
+  return { x: xs[col], y, scale: 0.19, rot };
+}
+
 /**
  * Create the read-only ruled-paper note reader overlay with real selectable text.
- * @param {{ root: HTMLElement, onReturn?: (entry: Entry|null) => void }} opts
+ * @param {{ root: HTMLElement, journal?: any, onReturn?: (entry: Entry|null) => void, onEdit?: (entry: Entry) => void }} opts
  */
-export function createReader({ root, onReturn }) {
+export function createReader({ root, journal, onReturn, onEdit }) {
   /** @type {Entry | null} */
   let currentEntry = null;
   let isOpen = false;
@@ -48,12 +72,23 @@ export function createReader({ root, onReturn }) {
   const actionsBar = document.createElement('div');
   actionsBar.className = 'mj-actions-bar';
 
+  const actionsGroup = document.createElement('div');
+  actionsGroup.className = 'mj-actions-group';
+
+  const editBtn = document.createElement('button');
+  editBtn.type = 'button';
+  editBtn.className = 'mj-btn mj-btn-secondary';
+  editBtn.textContent = 'Edit';
+  editBtn.hidden = true;
+
   const returnBtn = document.createElement('button');
   returnBtn.type = 'button';
   returnBtn.className = 'mj-btn mj-btn-primary';
   returnBtn.textContent = 'Put it back';
 
-  actionsBar.appendChild(returnBtn);
+  actionsGroup.appendChild(editBtn);
+  actionsGroup.appendChild(returnBtn);
+  actionsBar.appendChild(actionsGroup);
   stage.appendChild(pageEl);
   stage.appendChild(actionsBar);
   overlay.appendChild(stage);
@@ -75,15 +110,7 @@ export function createReader({ root, onReturn }) {
 
     list.forEach((photo, idx) => {
       if (!photo?.blob) return;
-      const def = list.length === 1
-        ? { x: 0.5, y: 0.77, scale: 0.42, rot: -2.2 }
-        : list.length === 2
-          ? (idx === 0 ? { x: 0.30, y: 0.78, scale: 0.34, rot: -3.0 } : { x: 0.70, y: 0.76, scale: 0.34, rot: 2.4 })
-          : ([
-            { x: 0.22, y: 0.79, scale: 0.28, rot: -3.4 },
-            { x: 0.50, y: 0.76, scale: 0.28, rot: 1.2 },
-            { x: 0.78, y: 0.80, scale: 0.28, rot: 2.8 },
-          ][idx % 3]);
+      const def = defaultPhotoPlacement(idx, list.length);
       const px = typeof photo.x === 'number' ? photo.x : def.x;
       const py = typeof photo.y === 'number' ? photo.y : def.y;
       const pw = typeof photo.scale === 'number' ? photo.scale : def.scale;
@@ -114,6 +141,10 @@ export function createReader({ root, onReturn }) {
     });
   }
 
+  editBtn.addEventListener('click', () => {
+    if (currentEntry) onEdit?.(currentEntry);
+  });
+
   returnBtn.addEventListener('click', () => {
     onReturn?.(currentEntry);
   });
@@ -126,6 +157,8 @@ export function createReader({ root, onReturn }) {
       return;
     }
     isOpen = true;
+    const today = journal?.todayKey?.() ?? '';
+    editBtn.hidden = !(onEdit && today && currentEntry.dateKey === today);
     dateEl.textContent = formatDateHeading(currentEntry.dateKey);
     textEl.textContent = currentEntry.text ?? '';
     renderPhotos(currentEntry.photos);

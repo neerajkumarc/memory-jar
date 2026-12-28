@@ -114,6 +114,7 @@ export const EVENTS = Object.freeze({
   NOTE_SEALED: 'note:sealed',
   NOTE_PICKED: 'note:picked',
   NOTE_RETURNED: 'note:returned',
+  NOTE_FORGOTTEN: 'note:forgotten',
   TOAST: 'ui:toast',
   MUTE_CHANGED: 'audio:mute',
 });

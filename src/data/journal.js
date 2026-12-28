@@ -483,6 +483,28 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
   }
 
   /**
+   * Permanently delete (forget) a memory by id, including its attached photos.
+   * Cannot be undone.
+   * @param {string} id
+   * @returns {Promise<boolean>}
+   */
+  async function forget(id) {
+    if (!id) return false;
+    await init();
+    const existing = await storage.get(id);
+    if (!existing) return false;
+    const deleted = await storage.delete(id);
+    if (deleted) {
+      const lastPickedId = await storage.getMeta('lastPickedId');
+      if (lastPickedId === id) {
+        await storage.setMeta('lastPickedId', null);
+      }
+      bus?.emit?.(EVENTS.NOTE_FORGOTTEN, existing);
+    }
+    return deleted;
+  }
+
+  /**
    * Return all sealed entries (for physics restore at boot — never rendered as a UI list).
    * @returns {Promise<Entry[]>}
    */
@@ -665,6 +687,7 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
     saveRest,
     pickRandom,
     discard,
+    forget,
     getSealedEntries,
     countSealed,
     exportBackup,

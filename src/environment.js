@@ -903,6 +903,7 @@ export function createEnvironment(scene, renderer, loadingManager) {
 
   const hangGroup = new THREE.Group();
   hangGroup.name = 'hangingLeavesRight';
+  hangGroup.visible = (window.innerWidth / Math.max(1, window.innerHeight)) >= 0.85;
   group.add(hangGroup);
 
   /** @type {THREE.Object3D[]} */
@@ -1230,6 +1231,9 @@ export function createEnvironment(scene, renderer, loadingManager) {
       const v = Boolean(visible);
       extraPaper.visible = v;
       extraPaperShadow.visible = v;
+    },
+    setHangingPlantVisible(visible) {
+      hangGroup.visible = Boolean(visible);
     },
     lanternLightPos,
     lidRestSpot: new THREE.Vector3(1.42, 0, 0.22),

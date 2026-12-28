@@ -351,14 +351,15 @@ function createJarBaseDecals() {
 }
 
 /**
- * Draw crisp handwritten "<year>\nMEMORIES" with curved underline onto a cream kraft tag canvas.
+ * Draw crisp handwritten "Memories" with curved underline onto a cream kraft tag canvas.
  * Awaits document.fonts.load('Caveat') before rendering so text is never drawn in fallback font.
  * @param {number|string} year
  */
 async function createKraftTagCanvas(year) {
   try {
+    await document.fonts?.ready;
     await Promise.allSettled([
-      document.fonts.load('500 185px "Caveat"'),
+      document.fonts.load('400 224px "Caveat"'),
       document.fonts.load('400 140px "Caveat"'),
     ]);
   } catch {
@@ -409,23 +410,23 @@ async function createKraftTagCanvas(year) {
   ctx.lineWidth = 22;
   ctx.strokeRect(0, 0, w, h);
 
-  // Crisp warm dark-charcoal handwritten marker text — timeless "MEMORIES" centered without year
+  // Soft warm charcoal-sepia cursive text matching the note handwriting font ("Caveat", weight 400)
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#2c2622';
+  ctx.fillStyle = '#2f2720';
 
-  // "MEMORIES"
-  ctx.font = '500 198px "Caveat", cursive';
-  ctx.fillText('MEMORIES', w * 0.5, h * 0.52);
+  // "Memories"
+  ctx.font = '400 224px "Caveat", cursive';
+  ctx.fillText('Memories', w * 0.5, h * 0.52, w * 0.76);
 
   // Slightly arched hand-drawn underline
-  ctx.strokeStyle = '#2c2622';
-  ctx.lineWidth = 14;
+  ctx.strokeStyle = '#2f2720';
+  ctx.lineWidth = 10;
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(w * 0.22, h * 0.66);
-  ctx.quadraticCurveTo(w * 0.50, h * 0.625, w * 0.78, h * 0.645);
+  ctx.moveTo(w * 0.22, h * 0.65);
+  ctx.quadraticCurveTo(w * 0.50, h * 0.618, w * 0.78, h * 0.638);
   ctx.stroke();
   ctx.restore();
 

@@ -690,6 +690,31 @@ export function createNotes({ physics, scene, loadingManager }) {
     commitRecord(id, isValidRest(rest) ? rest : (lifted ? lifted.rest : computeSafeRest()), lifted?.slot);
   }
 
+  /**
+   * Permanently remove a note from the jar (whether currently lifted or resting inside).
+   * @param {string} id
+   */
+  function remove(id) {
+    if (!id) return;
+    if (activeDrop && activeDrop.id === id) {
+      const { body, resolve } = activeDrop;
+      activeDrop = null;
+      physics.removeBody(body);
+      physics.setLidClosed?.(true);
+      activeMesh.visible = false;
+      resolve(null);
+    }
+    liftedRecords.delete(id);
+    const rec = records.get(id);
+    if (rec) {
+      removeStaticBody(rec);
+      slotOwners[rec.slot] = null;
+      instancedMesh.setMatrixAt(rec.slot, zeroMatrix);
+      records.delete(id);
+      flushInstances();
+    }
+  }
+
   function update(dt) {
     if (activeDrop || wokenBodies.length > 0) {
       const alpha = physics.step(dt);
@@ -757,6 +782,7 @@ export function createNotes({ physics, scene, loadingManager }) {
     lift,
     createPacketMesh,
     settle,
+    remove,
     stir: () => jostle(0.85),
     jostle,
     setWobble(angleZ) {

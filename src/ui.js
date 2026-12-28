@@ -17,17 +17,19 @@ const LOADER_QUOTES = [
   ['Joy is worth keeping.'],
 ];
 
+const MIN_LOADER_MS = 3500;
+
 export function createLoadingOverlay(root) {
   const lines = LOADER_QUOTES[Math.floor(Math.random() * LOADER_QUOTES.length)];
   const lineDur = lines.length > 1 ? 0.95 : 1.35;
   const lineStagger = 0.85;
-  const writeDoneMs = ((lines.length - 1) * lineStagger + lineDur) * 1000;
-  const reduced = typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const minVisibleUntil = performance.now() + (reduced ? 0 : writeDoneMs + 1000);
+  const startedAt = performance.now();
 
-  const el = document.createElement('div');
+  // Reuse the pre-rendered #boot-loader from index.html so there is zero flash of content before JS runs
+  const existing = document.getElementById('boot-loader');
+  const el = existing ?? document.createElement('div');
   el.className = 'mj-loader';
+  el.setAttribute('aria-busy', 'true');
   const linesHtml = lines
     .map(
       (line, i) =>
@@ -40,66 +42,121 @@ export function createLoadingOverlay(root) {
       <span class="mj-loader-progress-fill" aria-hidden="true"></span>
     </div>
   `;
-  root.appendChild(el);
+  if (!el.parentElement) root.appendChild(el);
 
   const progressEl = el.querySelector('.mj-loader-progress');
   const fillEl = el.querySelector('.mj-loader-progress-fill');
 
-  let waitTimer = 0;
+  let rafId = 0;
   let removeTimer = 0;
-  let slowTimer = 0;
+  let finishTimer = 0;
   let hidden = false;
-  let maxPct = 0;
+  let loadComplete = false;
+  let revealCallback = null;
+  let realProgress = 0;
+  let displayedProgress = 0;
+  let lastAriaPct = -1;
+  let lastTick = startedAt;
 
-  const setProgress = (fraction) => {
-    if (hidden || !fillEl || !progressEl) return;
-    const pct = Math.max(maxPct, Math.min(100, Math.round((Number(fraction) || 0) * 100)));
-    maxPct = pct;
-    fillEl.style.transform = `scaleX(${(pct / 100).toFixed(3)})`;
-    progressEl.setAttribute('aria-valuenow', String(pct));
-    if (pct > 0) el.classList.add('has-progress');
+  const renderProgress = (value) => {
+    if (!fillEl || !progressEl) return;
+    const clamped = Math.max(0, Math.min(1, value));
+    fillEl.style.transform = `scaleX(${clamped.toFixed(4)})`;
+    const pct = Math.round(clamped * 100);
+    if (pct !== lastAriaPct) {
+      lastAriaPct = pct;
+      progressEl.setAttribute('aria-valuenow', String(pct));
+    }
   };
 
-  const slowDelayMs = reduced ? 900 : writeDoneMs + 250;
-  slowTimer = window.setTimeout(() => {
-    slowTimer = 0;
-    if (!hidden) el.classList.add('is-slow');
-  }, slowDelayMs);
-
-  const reveal = (onReveal) => {
+  const reveal = () => {
     if (hidden) return;
     hidden = true;
-    if (slowTimer) {
-      clearTimeout(slowTimer);
-      slowTimer = 0;
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
     }
-    onReveal?.();
+    if (finishTimer) {
+      clearTimeout(finishTimer);
+      finishTimer = 0;
+    }
+    renderProgress(1);
+    el.setAttribute('aria-busy', 'false');
+    const cb = revealCallback;
+    revealCallback = null;
+    cb?.();
     el.classList.add('is-hidden');
     removeTimer = window.setTimeout(() => el.remove(), 680);
   };
 
+  const tick = (now) => {
+    rafId = 0;
+    if (hidden) return;
+    const dt = Math.max(0.008, Math.min(0.06, (now - lastTick) / 1000));
+    lastTick = now;
+
+    const elapsed = now - startedAt;
+    const timeProgress = Math.min(1, elapsed / MIN_LOADER_MS);
+
+    let target;
+    if (loadComplete) {
+      // Smoothly finish to 100% right at the 3.5s mark (or briskly if loading took longer than 3.5s)
+      target = elapsed >= MIN_LOADER_MS ? 1 : timeProgress;
+    } else {
+      // Cap honestly at 94% until loading finishes, and pace smoothly with elapsed time so it never stalls near 90%
+      const measured = realProgress > 0 ? realProgress * 0.94 : 0.12;
+      target = Math.min(0.94, Math.min(timeProgress, measured));
+    }
+
+    // Never jump backwards; smoothly catch up to target
+    if (target > displayedProgress) {
+      const rate = loadComplete && elapsed >= MIN_LOADER_MS ? 8.5 : 4.2;
+      displayedProgress = Math.min(target, displayedProgress + (target - displayedProgress) * (1 - Math.exp(-dt * rate)));
+      // Ensure tiny remaining gap converges cleanly to 1.0 when complete
+      if (loadComplete && timeProgress >= 1 && 1 - displayedProgress < 0.015) {
+        displayedProgress = 1;
+      }
+    }
+
+    renderProgress(displayedProgress);
+
+    if (loadComplete && elapsed >= MIN_LOADER_MS && displayedProgress >= 0.995) {
+      if (!finishTimer) {
+        finishTimer = window.setTimeout(reveal, 120);
+      }
+      return;
+    }
+
+    rafId = requestAnimationFrame(tick);
+  };
+
+  const setProgress = (fraction) => {
+    if (hidden) return;
+    const v = Math.max(0, Math.min(1, Number(fraction) || 0));
+    if (v > realProgress) realProgress = v;
+  };
+
+  rafId = requestAnimationFrame(tick);
+
   return {
     setProgress,
     hide(onReveal) {
-      if (hidden || waitTimer) return;
-      setProgress(1);
-      const remaining = Math.max(0, minVisibleUntil - performance.now());
-      if (remaining <= 0) {
-        reveal(onReveal);
-      } else {
-        waitTimer = window.setTimeout(() => {
-          waitTimer = 0;
-          reveal(onReveal);
-        }, remaining);
+      if (hidden || loadComplete) return;
+      loadComplete = true;
+      realProgress = 1;
+      revealCallback = onReveal ?? null;
+      if (!rafId) {
+        lastTick = performance.now();
+        rafId = requestAnimationFrame(tick);
       }
     },
     remove() {
-      if (waitTimer) clearTimeout(waitTimer);
+      if (rafId) cancelAnimationFrame(rafId);
       if (removeTimer) clearTimeout(removeTimer);
-      if (slowTimer) clearTimeout(slowTimer);
-      waitTimer = 0;
+      if (finishTimer) clearTimeout(finishTimer);
+      rafId = 0;
       removeTimer = 0;
-      slowTimer = 0;
+      finishTimer = 0;
       el.remove();
     },
   };

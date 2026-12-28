@@ -6,6 +6,7 @@ import { renderPage } from './paper/pageTexture.js';
 import { createSheet } from './paper/sheet.js';
 import { createEditor } from './ui/editor.js';
 import { createReader } from './ui/reader.js';
+import { disintegratePage, disintegrateDraftContent } from './ui/disintegrate.js';
 import { createCalendar } from './ui/calendar.js';
 import { createHud } from './ui/hud.js';
 import { createSound } from './ui/sound.js';
@@ -335,6 +336,7 @@ export function createAnimationSystem(ctx) {
 
     // Compute horizontal pan range when the viewport is too narrow to show the whole sill (e.g. phones)
     const aspect = Math.max(0.32, camera.aspect || window.innerWidth / window.innerHeight);
+    environment.setHangingPlantVisible?.(aspect >= 0.85);
     const vFovRad = THREE.MathUtils.degToRad(camera.fov || 32);
     const halfVisW = pose.distance * Math.tan(vFovRad * 0.5) * aspect;
     panMinX = Math.min(0, (SCENE_MIN_X + halfVisW) - pose.target.x);
@@ -406,6 +408,7 @@ export function createAnimationSystem(ctx) {
     root,
     journal,
     async onReturn(entry) { await handleReturn(entry); },
+    async onForget(entry) { await handleForget(entry); },
     async onEdit(entry) {
       if (inSequence || !sm.is(STATES.READING) || !entry) return;
       if (entry.dateKey !== journal.todayKey()) return;
@@ -873,6 +876,7 @@ export function createAnimationSystem(ctx) {
     if (inSequence || !sm.is(STATES.WRITING)) return;
     inSequence = true;
     try {
+      editor.setEnabled(false);
       if (!isDemoMode && entry?.id) {
         try {
           await journal.discard(entry.id);
@@ -883,16 +887,38 @@ export function createAnimationSystem(ctx) {
           return;
         }
       }
-      editor.close();
+
+      // Disintegrate ONLY the written text & photos into particles, leaving the ruled cream paper intact!
+      const hasContent = Boolean((entry?.text ?? '').trim()) || Boolean(entry?.photos?.length);
+      if (hasContent && !prefersReducedMotion()) {
+        const els = editor.getContentElements?.();
+        if (els) {
+          sound.play('paper_grab', 0.22);
+          import('./native/features.js').then((f) => f.hapticLightTap?.()).catch(() => {});
+          const animPromise = disintegrateDraftContent({
+            pageEl: els.pageEl,
+            textarea: els.textarea,
+            photosWrap: els.photosWrap,
+            root,
+            duration: 1200,
+          });
+          editor.hideContentForDisintegrate?.();
+          await animPromise;
+          // Brief peaceful pause on the spotless blank sheet before closing back to the desk
+          await new Promise((resolve) => window.setTimeout(resolve, 180));
+        }
+      }
+
+      editor.close({ skipPersist: true });
       currentEntry = null;
       await refreshMeta();
+      await syncIdleSheetVisibility();
       await tweenCamera(basePose.position, basePose.target, 0.65);
       sm.set(STATES.IDLE);
       inPaperView = false;
       panX = 0;
       panTargetX = 0;
       panVelocityX = 0;
-      await syncIdleSheetVisibility();
       syncHud();
       hud.toast('Draft discarded');
     } finally {
@@ -1129,6 +1155,80 @@ export function createAnimationSystem(ctx) {
       panTargetX = 0;
       panVelocityX = 0;
       syncHud();
+    } finally {
+      inSequence = false;
+    }
+  }
+
+  async function handleForget(entry) {
+    if (inSequence || !sm.is(STATES.READING)) return;
+    const target = entry ?? currentEntry;
+    if (!target?.id) return;
+    inSequence = true;
+    try {
+      sm.set(STATES.RETURNING);
+      syncHud();
+
+      if (!isDemoMode) {
+        try {
+          await journal.forget(target.id);
+        } catch (err) {
+          console.error('[animation] forget failed', err);
+          sm.set(STATES.READING);
+          syncHud();
+          hud.toast('Could not forget this memory — please try again.');
+          return;
+        }
+      } else {
+        demoEntries = demoEntries.filter((e) => e.id !== target.id);
+      }
+
+      notes.remove?.(target.id);
+
+      const pageRect = reader.getPageRect();
+      if (prefersReducedMotion()) {
+        const fade = { v: 1 };
+        await awaitAnim(gsap.to(fade, {
+          v: 0,
+          duration: 0.35,
+          ease: 'power1.out',
+          onUpdate: () => reader.setOpacity(fade.v),
+        }));
+        reader.close();
+      } else {
+        const pageCanvas = await renderPage(target);
+        sound.play('paper_grab', 0.28);
+        import('./native/features.js').then((f) => f.hapticLightTap?.()).catch(() => {});
+        reader.beginDisintegrate();
+        const camBack = tweenCamera(basePose.position, basePose.target, 1.05);
+        await disintegratePage({
+          pageCanvas,
+          rect: pageRect,
+          root,
+          duration: 1350,
+        });
+        reader.close();
+        await camBack;
+      }
+
+      // Close the open jar lid smoothly now that the memory is gone
+      if (prefersReducedMotion()) {
+        await awaitAnim(jar.closeLid());
+      } else {
+        await awaitAnim(jar.closeLid({ onScrewStart: () => sound.play('lid_close') }));
+      }
+
+      bus.emit(EVENTS.NOTE_FORGOTTEN, target);
+      currentEntry = null;
+      await refreshMeta();
+      sm.set(STATES.IDLE);
+      inPaperView = false;
+      panX = 0;
+      panTargetX = 0;
+      panVelocityX = 0;
+      await syncIdleSheetVisibility();
+      syncHud();
+      hud.toast('Memory forgotten');
     } finally {
       inSequence = false;
     }

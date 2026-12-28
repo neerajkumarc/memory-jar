@@ -19,6 +19,12 @@ const MAX_PHOTO_EDGE = 2048;
 const JPEG_QUALITY = 0.85;
 const AUTOSAVE_MS = 500;
 
+const ICON_CLOSE = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+const ICON_TRASH = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`;
+const ICON_PHOTO = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-4.5-4.5a1.5 1.5 0 0 0-2.1 0L6 19"/></svg>`;
+const ICON_FOLD = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><path d="M3 8l7.9 5.3a2 2 0 0 0 2.2 0L21 8"/></svg>`;
+const ICON_CHECK = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
+
 /**
  * Format YYYY-MM-DD in the user's local calendar without timezone shifting.
  * @param {string} dateKey
@@ -147,12 +153,28 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
   olderNoteEl.textContent = 'Unfinished note from earlier';
   headerEl.appendChild(olderNoteEl);
 
+  const textareaWrap = document.createElement('div');
+  textareaWrap.className = 'mj-editor-input-wrap';
+
   const textarea = document.createElement('textarea');
   textarea.className = 'mj-editor-textarea';
   textarea.setAttribute('aria-label', 'Note text');
   textarea.placeholder = 'Write a few quiet lines about today…';
   textarea.spellcheck = true;
   textarea.autocapitalize = 'sentences';
+
+  const caretEl = document.createElement('span');
+  caretEl.className = 'mj-editor-caret';
+  caretEl.setAttribute('aria-hidden', 'true');
+  caretEl.hidden = true;
+
+  const caretMirror = document.createElement('div');
+  caretMirror.className = 'mj-editor-caret-mirror';
+  caretMirror.setAttribute('aria-hidden', 'true');
+
+  textareaWrap.appendChild(textarea);
+  textareaWrap.appendChild(caretEl);
+  textareaWrap.appendChild(caretMirror);
 
   const statusLine = document.createElement('div');
   statusLine.className = 'mj-page-status';
@@ -168,7 +190,7 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
   fileInput.hidden = true;
 
   pageEl.appendChild(headerEl);
-  pageEl.appendChild(textarea);
+  pageEl.appendChild(textareaWrap);
   pageEl.appendChild(photosWrap);
   pageEl.appendChild(statusLine);
   pageEl.appendChild(fileInput);
@@ -182,28 +204,44 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
-  closeBtn.className = 'mj-btn mj-btn-ghost';
-  closeBtn.textContent = 'Close';
+  closeBtn.className = 'mj-btn mj-btn-ghost mj-btn-icon-label mj-btn-compact';
+  closeBtn.setAttribute('aria-label', 'Close');
+  closeBtn.title = 'Close';
+  closeBtn.innerHTML = `<span class="mj-btn-ico">${ICON_CLOSE}</span><span class="mj-btn-label">Close</span>`;
 
   const discardBtn = document.createElement('button');
   discardBtn.type = 'button';
-  discardBtn.className = 'mj-btn mj-btn-ghost';
-  discardBtn.textContent = 'Discard';
+  discardBtn.className = 'mj-btn mj-btn-ghost mj-btn-icon-label mj-btn-compact mj-btn-discard';
+  discardBtn.setAttribute('aria-label', 'Discard');
+  discardBtn.title = 'Discard';
+  discardBtn.innerHTML = `<span class="mj-btn-ico">${ICON_TRASH}</span><span class="mj-btn-label">Discard</span>`;
+
+  const leftTools = document.createElement('div');
+  leftTools.className = 'mj-actions-cluster mj-actions-left';
+  leftTools.appendChild(closeBtn);
+  leftTools.appendChild(discardBtn);
 
   const photoBtn = document.createElement('button');
   photoBtn.type = 'button';
-  photoBtn.className = 'mj-btn mj-btn-secondary';
-  photoBtn.textContent = 'Add photo';
+  photoBtn.className = 'mj-btn mj-btn-secondary mj-btn-icon-label mj-btn-photo';
+  photoBtn.innerHTML = `<span class="mj-btn-ico">${ICON_PHOTO}</span><span class="mj-btn-label">Add photo</span>`;
 
   const sealBtn = document.createElement('button');
   sealBtn.type = 'button';
-  sealBtn.className = 'mj-btn mj-btn-primary';
-  sealBtn.textContent = 'Fold it away';
+  sealBtn.className = 'mj-btn mj-btn-primary mj-btn-icon-label mj-btn-seal';
+  sealBtn.innerHTML = `<span class="mj-btn-ico">${ICON_FOLD}</span><span class="mj-btn-label">Fold it away</span>`;
 
-  defaultActions.appendChild(closeBtn);
-  defaultActions.appendChild(discardBtn);
-  defaultActions.appendChild(photoBtn);
-  defaultActions.appendChild(sealBtn);
+  const rightTools = document.createElement('div');
+  rightTools.className = 'mj-actions-cluster mj-actions-right';
+  rightTools.appendChild(photoBtn);
+  rightTools.appendChild(sealBtn);
+
+  const photoLabel = photoBtn.querySelector('.mj-btn-label');
+  const sealIco = sealBtn.querySelector('.mj-btn-ico');
+  const sealLabel = sealBtn.querySelector('.mj-btn-label');
+
+  defaultActions.appendChild(leftTools);
+  defaultActions.appendChild(rightTools);
 
   // Quiet inline confirmation row
   const confirmRow = document.createElement('div');
@@ -212,6 +250,9 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
 
   const confirmText = document.createElement('span');
   confirmText.className = 'mj-confirm-text';
+
+  const confirmBtns = document.createElement('div');
+  confirmBtns.className = 'mj-confirm-btns';
 
   const confirmCancelBtn = document.createElement('button');
   confirmCancelBtn.type = 'button';
@@ -222,9 +263,10 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
   confirmOkBtn.type = 'button';
   confirmOkBtn.className = 'mj-btn mj-btn-primary';
 
+  confirmBtns.appendChild(confirmCancelBtn);
+  confirmBtns.appendChild(confirmOkBtn);
   confirmRow.appendChild(confirmText);
-  confirmRow.appendChild(confirmCancelBtn);
-  confirmRow.appendChild(confirmOkBtn);
+  confirmRow.appendChild(confirmBtns);
 
   actionsBar.appendChild(defaultActions);
   actionsBar.appendChild(confirmRow);
@@ -285,8 +327,9 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     discardBtn.hidden = editingToday;
     discardBtn.disabled = disabled || editingToday;
     photoBtn.disabled = disabled || photoCount >= MAX_PHOTOS;
-    photoBtn.textContent = photoCount > 0 ? `Photo (${photoCount}/${MAX_PHOTOS})` : 'Add photo';
-    sealBtn.textContent = editingToday ? 'Save note' : 'Fold it away';
+    if (photoLabel) photoLabel.textContent = photoCount > 0 ? `Photo (${photoCount}/${MAX_PHOTOS})` : 'Add photo';
+    if (sealIco) sealIco.innerHTML = editingToday ? ICON_CHECK : ICON_FOLD;
+    if (sealLabel) sealLabel.textContent = editingToday ? 'Save note' : 'Fold it away';
     sealBtn.disabled = disabled || !hasContent;
     confirmCancelBtn.disabled = disabled;
     confirmOkBtn.disabled = disabled;
@@ -649,6 +692,111 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
   window.visualViewport?.addEventListener('resize', syncViewport);
   window.visualViewport?.addEventListener('scroll', syncViewport);
 
+  let caretTypingTimer = 0;
+  let caretRaf = 0;
+  const CARET_MIRROR_PROPS = [
+    'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'fontVariant',
+    'lineHeight', 'letterSpacing', 'wordSpacing', 'textIndent', 'textTransform',
+    'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
+    'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth',
+    'boxSizing', 'textAlign', 'tabSize',
+  ];
+
+  function updateCaret(resetBlink = false) {
+    if (!isOpen || !isEnabled || document.activeElement !== textarea) {
+      caretEl.hidden = true;
+      return;
+    }
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    if (typeof start !== 'number' || typeof end !== 'number' || start !== end) {
+      caretEl.hidden = true;
+      return;
+    }
+
+    const cs = window.getComputedStyle(textarea);
+    for (const prop of CARET_MIRROR_PROPS) {
+      caretMirror.style[prop] = cs[prop];
+    }
+    caretMirror.style.width = `${textarea.clientWidth}px`;
+    caretMirror.textContent = textarea.value.slice(0, start);
+
+    const probe = document.createElement('span');
+    probe.className = 'mj-caret-probe';
+    probe.textContent = '\u200b';
+    caretMirror.appendChild(probe);
+
+    const lineH = parseFloat(cs.lineHeight) || 32;
+    const caretH = Math.round(lineH * 0.62);
+    const mirrorRect = caretMirror.getBoundingClientRect();
+    const probeRect = probe.getBoundingClientRect();
+
+    const x = (probeRect.left - mirrorRect.left) - textarea.scrollLeft;
+    const lineTop = (probeRect.top - mirrorRect.top) - textarea.scrollTop;
+    const y = lineTop + (lineH - caretH) * 0.44;
+
+    if (y + caretH < 0 || y > textarea.clientHeight) {
+      caretEl.hidden = true;
+      return;
+    }
+
+    caretEl.style.height = `${caretH}px`;
+    caretEl.style.left = `${Math.max(0, x).toFixed(1)}px`;
+    caretEl.style.top = `${y.toFixed(1)}px`;
+    caretEl.hidden = false;
+
+    if (resetBlink) {
+      caretEl.classList.add('is-typing');
+      caretEl.classList.remove('is-blinking');
+      if (caretTypingTimer) clearTimeout(caretTypingTimer);
+      caretTypingTimer = window.setTimeout(() => {
+        caretTypingTimer = 0;
+        caretEl.classList.remove('is-typing');
+        void caretEl.offsetWidth;
+        caretEl.classList.add('is-blinking');
+      }, 420);
+    } else if (!caretEl.classList.contains('is-typing') && !caretEl.classList.contains('is-blinking')) {
+      caretEl.classList.add('is-blinking');
+    }
+  }
+
+  function scheduleCaretUpdate(resetBlink = false) {
+    if (caretRaf) cancelAnimationFrame(caretRaf);
+    caretRaf = requestAnimationFrame(() => {
+      caretRaf = 0;
+      updateCaret(resetBlink);
+    });
+  }
+
+  function handleCaretTyping() { scheduleCaretUpdate(true); }
+  function handleCaretMove() { scheduleCaretUpdate(true); }
+  function handleCaretFocus() {
+    caretEl.classList.remove('is-typing');
+    scheduleCaretUpdate(false);
+  }
+  function handleCaretBlur() {
+    if (caretTypingTimer) {
+      clearTimeout(caretTypingTimer);
+      caretTypingTimer = 0;
+    }
+    caretEl.classList.remove('is-typing', 'is-blinking');
+    caretEl.hidden = true;
+  }
+  function handleCaretScroll() { scheduleCaretUpdate(false); }
+  function handleSelectionChange() {
+    if (document.activeElement === textarea) scheduleCaretUpdate(false);
+  }
+
+  textarea.addEventListener('input', handleCaretTyping);
+  textarea.addEventListener('keydown', handleCaretMove);
+  textarea.addEventListener('keyup', handleCaretMove);
+  textarea.addEventListener('click', handleCaretMove);
+  textarea.addEventListener('focus', handleCaretFocus);
+  textarea.addEventListener('blur', handleCaretBlur);
+  textarea.addEventListener('scroll', handleCaretScroll, { passive: true });
+  document.addEventListener('selectionchange', handleSelectionChange);
+  window.addEventListener('resize', handleCaretScroll);
+
   /** @param {Entry} entry */
   function open(entry) {
     currentEntry = entry
@@ -676,6 +824,10 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     }
 
     textarea.value = currentEntry.text ?? '';
+    textarea.style.color = '';
+    textarea.style.webkitTextFillColor = '';
+    photosWrap.style.visibility = '';
+    statusLine.style.visibility = '';
     setConfirmMode(null);
     renderPhotos();
     updateStatus();
@@ -687,17 +839,34 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     syncViewport();
 
     requestAnimationFrame(() => {
-      if (isOpen && isEnabled) textarea.focus({ preventScroll: true });
+      if (isOpen && isEnabled) {
+        textarea.focus({ preventScroll: true });
+        scheduleCaretUpdate(false);
+      }
     });
   }
 
-  function close() {
-    if (currentEntry && isOpen && (currentEntry.sealedAt === null || isEditingSealedToday())) {
+  function close({ skipPersist = false } = {}) {
+    if (!skipPersist && currentEntry && isOpen && (currentEntry.sealedAt === null || isEditingSealedToday())) {
       void persistNow();
     }
     clearSaveTimer();
     isOpen = false;
+    handleCaretBlur();
     setConfirmMode(null);
+    if (skipPersist) {
+      currentEntry = null;
+      textarea.value = '';
+      photosWrap.innerHTML = '';
+      photosWrap.dataset.count = '0';
+      pageEl.dataset.photos = '0';
+      statusLine.textContent = '';
+      statusLine.classList.remove('is-warn');
+    }
+    textarea.style.color = '';
+    textarea.style.webkitTextFillColor = '';
+    photosWrap.style.visibility = '';
+    statusLine.style.visibility = '';
     overlay.hidden = true;
     overlay.style.opacity = '0';
     overlay.style.pointerEvents = 'none';
@@ -735,8 +904,32 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     return pageEl.getBoundingClientRect();
   }
 
+  function getContentElements() {
+    return { pageEl, textarea, photosWrap };
+  }
+
+  /** Hide written text & attached photos while keeping the intact ruled cream paper visible. */
+  function hideContentForDisintegrate() {
+    handleCaretBlur();
+    textarea.style.color = 'transparent';
+    textarea.style.webkitTextFillColor = 'transparent';
+    photosWrap.style.visibility = 'hidden';
+    statusLine.style.visibility = 'hidden';
+  }
+
   function dispose() {
     clearSaveTimer();
+    if (caretRaf) cancelAnimationFrame(caretRaf);
+    if (caretTypingTimer) clearTimeout(caretTypingTimer);
+    textarea.removeEventListener('input', handleCaretTyping);
+    textarea.removeEventListener('keydown', handleCaretMove);
+    textarea.removeEventListener('keyup', handleCaretMove);
+    textarea.removeEventListener('click', handleCaretMove);
+    textarea.removeEventListener('focus', handleCaretFocus);
+    textarea.removeEventListener('blur', handleCaretBlur);
+    textarea.removeEventListener('scroll', handleCaretScroll);
+    document.removeEventListener('selectionchange', handleSelectionChange);
+    window.removeEventListener('resize', handleCaretScroll);
     revokePhotoUrls();
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     window.removeEventListener('keydown', handleKeydown);
@@ -752,6 +945,8 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     setEnabled,
     setOpacity,
     getPageRect,
+    getContentElements,
+    hideContentForDisintegrate,
     dispose,
   };
 }
@@ -811,7 +1006,7 @@ export async function demo(ctx) {
     },
     onDiscard: async (entry) => {
       await ctx.journal.discard(entry.id);
-      editor.close();
+      editor.close({ skipPersist: true });
       hud.toast('Draft discarded');
       await syncHud();
     },

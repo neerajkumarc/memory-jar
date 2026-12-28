@@ -30,6 +30,8 @@ export function createCalendar({ root, todayKey, onSelectEntry, onOpenChange }) 
   let viewMonth = new Date().getMonth();
   /** @type {Map<string, Entry>} */
   let entriesByDate = new Map();
+  /** @type {number[]} */
+  let availableYears = [];
 
   const backdrop = document.createElement('div');
   backdrop.className = 'mj-calendar-backdrop';
@@ -68,6 +70,11 @@ export function createCalendar({ root, todayKey, onSelectEntry, onOpenChange }) 
   header.appendChild(monthLabel);
   header.appendChild(nextBtn);
 
+  const yearsRow = document.createElement('div');
+  yearsRow.className = 'mj-calendar-years';
+  yearsRow.setAttribute('aria-label', 'Jump to year');
+  yearsRow.hidden = true;
+
   const weekdaysRow = document.createElement('div');
   weekdaysRow.className = 'mj-calendar-weekdays';
   for (const w of WEEKDAYS) {
@@ -84,6 +91,7 @@ export function createCalendar({ root, todayKey, onSelectEntry, onOpenChange }) 
 
   panel.appendChild(handle);
   panel.appendChild(header);
+  panel.appendChild(yearsRow);
   panel.appendChild(weekdaysRow);
   panel.appendChild(grid);
   panel.appendChild(footer);
@@ -98,10 +106,55 @@ export function createCalendar({ root, todayKey, onSelectEntry, onOpenChange }) 
     return toDateKey(now.getFullYear(), now.getMonth(), now.getDate());
   }
 
+  function preferredMonthForYear(year, todayYear, todayMonth) {
+    if (year === todayYear && Number.isFinite(todayMonth)) {
+      return todayMonth;
+    }
+    let latestMonth = -1;
+    for (const key of entriesByDate.keys()) {
+      const [ey, em] = key.split('-').map(Number);
+      if (ey === year && Number.isFinite(em) && em - 1 > latestMonth) {
+        latestMonth = em - 1;
+      }
+    }
+    return latestMonth >= 0 ? latestMonth : 0;
+  }
+
+  function renderYears() {
+    if (availableYears.length <= 1) {
+      yearsRow.hidden = true;
+      yearsRow.innerHTML = '';
+      return;
+    }
+    yearsRow.hidden = false;
+    yearsRow.innerHTML = '';
+
+    const today = currentToday();
+    const [ty, tm] = today.split('-').map(Number);
+
+    for (const yr of availableYears) {
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'mj-calendar-year-pill';
+      const active = yr === viewYear;
+      pill.classList.toggle('is-active', active);
+      pill.setAttribute('aria-pressed', String(active));
+      pill.textContent = String(yr);
+      pill.addEventListener('click', () => {
+        if (viewYear === yr) return;
+        viewYear = yr;
+        viewMonth = preferredMonthForYear(yr, ty, Number.isFinite(tm) ? tm - 1 : 0);
+        render();
+      });
+      yearsRow.appendChild(pill);
+    }
+  }
+
   function render() {
     const monthDate = new Date(viewYear, viewMonth, 1);
     const monthName = monthDate.toLocaleDateString(undefined, { month: 'long' });
     monthLabel.textContent = `${monthName} ${viewYear}`;
+    renderYears();
 
     const firstWeekday = monthDate.getDay();
     const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
@@ -170,9 +223,13 @@ export function createCalendar({ root, todayKey, onSelectEntry, onOpenChange }) 
     render();
   }
 
-  /** @param {Entry[]} entries */
-  function open(entries) {
+  /**
+   * @param {Entry[]} entries
+   * @param {{ initialYear?: number }} [opts]
+   */
+  function open(entries, opts) {
     entriesByDate = new Map();
+    const yearSet = new Set();
     const list = Array.isArray(entries) ? entries : [];
     for (const entry of list) {
       if (!entry?.dateKey) continue;
@@ -181,14 +238,27 @@ export function createCalendar({ root, todayKey, onSelectEntry, onOpenChange }) 
       if (!existing || (entry.sealedAt ?? 0) >= (existing.sealedAt ?? 0)) {
         entriesByDate.set(entry.dateKey, entry);
       }
+      const [ey] = entry.dateKey.split('-').map(Number);
+      if (Number.isFinite(ey)) yearSet.add(ey);
     }
 
     const today = currentToday();
     const [ty, tm] = today.split('-').map(Number);
-    if (Number.isFinite(ty) && Number.isFinite(tm)) {
-      viewYear = ty;
-      viewMonth = tm - 1;
+    const todayYear = Number.isFinite(ty) ? ty : new Date().getFullYear();
+    const todayMonth = Number.isFinite(tm) ? tm - 1 : new Date().getMonth();
+    yearSet.add(todayYear);
+
+    const reqYear = Number.isInteger(opts?.initialYear) ? Number(opts.initialYear) : null;
+    if (reqYear !== null) {
+      yearSet.add(reqYear);
+      viewYear = reqYear;
+      viewMonth = preferredMonthForYear(reqYear, todayYear, todayMonth);
+    } else {
+      viewYear = todayYear;
+      viewMonth = todayMonth;
     }
+
+    availableYears = Array.from(yearSet).sort((a, b) => b - a);
 
     render();
     isOpen = true;
@@ -216,9 +286,9 @@ export function createCalendar({ root, todayKey, onSelectEntry, onOpenChange }) 
     }, 240);
   }
 
-  function toggle(entries) {
+  function toggle(entries, opts) {
     if (isOpen) close();
-    else open(entries);
+    else open(entries, opts);
   }
 
   function handleKeydown(e) {

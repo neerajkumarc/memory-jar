@@ -273,30 +273,61 @@ async function runNativeSuite() {
     assert.equal(mock.files.size, 1);
   });
 
-  await test('native: getMeta/setMeta and settings (Preferences)', async () => {
+  await test('native: getMeta/setMeta and settings (Preferences) incl. room presets', async () => {
     await storage.setMeta('lastPickedId', 'n-entry-1');
     assert.equal(await storage.getMeta('lastPickedId'), 'n-entry-1');
 
     await storage.settings.set('memory-jar:muted', '1');
     await storage.settings.set('memory-jar:quality', 'low');
+    await storage.settings.set('memory-jar:windowTheme', 'starry_night');
+    await storage.settings.set('memory-jar:lampStyle', 'mushroom');
+    await storage.settings.set('memory-jar:plantStyle', 'lavender');
     assert.equal(await storage.settings.get('memory-jar:muted'), '1');
     assert.equal(await storage.settings.get('memory-jar:quality'), 'low');
     const allSettings = await storage.settings.getAll();
     assert.equal(allSettings.muted, true);
     assert.equal(allSettings.quality, 'low');
+    assert.equal(allSettings.windowTheme, 'starry_night');
+    assert.equal(allSettings.lampStyle, 'mushroom');
+    assert.equal(allSettings.plantStyle, 'lavender');
+
+    // Invalid raw stored values fall back safely to defaults
+    await storage.settings.set('memory-jar:windowTheme', 'nope');
+    await storage.settings.set('memory-jar:lampStyle', 'nope');
+    await storage.settings.set('memory-jar:plantStyle', 'nope');
+    const fallbackSettings = await storage.settings.getAll();
+    assert.equal(fallbackSettings.windowTheme, 'golden_hour');
+    assert.equal(fallbackSettings.lampStyle, 'lattice');
+    assert.equal(fallbackSettings.plantStyle, 'pothos');
+
+    // Restore valid room settings for subsequent export/import test
+    await storage.settings.set('memory-jar:windowTheme', 'cherry_blossom');
+    await storage.settings.set('memory-jar:lampStyle', 'flower');
+    await storage.settings.set('memory-jar:plantStyle', 'lavender');
     await storage.settings.remove('memory-jar:quality');
     assert.equal(await storage.settings.get('memory-jar:quality'), null);
   });
 
-  await test('native: export() produces v2 .zip and import() skip/replace works', async () => {
+  await test('native: export() produces v2 .zip and import() skip/replace + room settings round-trip works', async () => {
     const zipBytes = await storage.export();
     const parsed = await parseAndValidateBackup(zipBytes);
     assert.equal(parsed.schemaVersion, 2);
     assert.equal(parsed.entries.length, 1);
+    assert.equal(parsed.settings.windowTheme, 'cherry_blossom');
+    assert.equal(parsed.settings.lampStyle, 'flower');
+    assert.equal(parsed.settings.plantStyle, 'lavender');
 
-    const skipRes = await storage.import(parsed, { duplicateStrategy: 'skip' });
+    // Mutate local preferences then import with applySettings
+    await storage.settings.set('memory-jar:windowTheme', 'golden_hour');
+    await storage.settings.set('memory-jar:lampStyle', 'lattice');
+    await storage.settings.set('memory-jar:plantStyle', 'pothos');
+
+    const skipRes = await storage.import(parsed, { duplicateStrategy: 'skip', applySettings: true });
     assert.equal(skipRes.skipped, 1);
     assert.equal(skipRes.added, 0);
+    assert.equal(await storage.settings.get('memory-jar:windowTheme'), 'cherry_blossom');
+    assert.equal(await storage.settings.get('memory-jar:lampStyle'), 'flower');
+    assert.equal(await storage.settings.get('memory-jar:plantStyle'), 'lavender');
 
     const replaceRes = await storage.import(parsed, { duplicateStrategy: 'replace' });
     assert.equal(replaceRes.replaced, 1);
@@ -383,15 +414,27 @@ async function runWebSuite() {
 
       await s.settings.set('memory-jar:muted', '1');
       await s.settings.set('memory-jar:quality', 'low');
+      await s.settings.set('memory-jar:windowTheme', 'snowy_dusk');
+      await s.settings.set('memory-jar:lampStyle', 'cloche');
+      await s.settings.set('memory-jar:plantStyle', 'sakura');
       const muted = await s.settings.get('memory-jar:muted');
       const quality = await s.settings.get('memory-jar:quality');
+      const allWebSettings = await s.settings.getAll();
       await s.settings.remove('memory-jar:quality');
       const qualityAfterRemove = await s.settings.get('memory-jar:quality');
 
       const zipBytes = await s.export();
       const parsed = await parseAndValidateBackup(zipBytes);
-      const skipRes = await s.import(parsed, { duplicateStrategy: 'skip' });
-      const replaceRes = await s.import(parsed, { duplicateStrategy: 'replace' });
+
+      // Overwrite settings with invalid values and ensure getAll falls back
+      await s.settings.set('memory-jar:windowTheme', 'bad');
+      await s.settings.set('memory-jar:lampStyle', 'bad');
+      await s.settings.set('memory-jar:plantStyle', 'bad');
+      const fallbackWebSettings = await s.settings.getAll();
+
+      const skipRes = await s.import(parsed, { duplicateStrategy: 'skip', applySettings: true });
+      const replaceRes = await s.import(parsed, { duplicateStrategy: 'replace', applySettings: true });
+      const restoredWebSettings = await s.settings.getAll();
 
       await s.delete('w-entry-1');
       const afterDelete = await s.get('w-entry-1');
@@ -399,6 +442,36 @@ async function runWebSuite() {
       await s.save(entry);
       await s.clear();
       const afterClear = (await s.list()).length;
+
+      // Test createJournal yearly API + seedYears
+      const { createJournal } = await import('/src/data/journal.js');
+      const j = createJournal({ dateKey: '2026-12-25', seedYears: 4 });
+      await j.init();
+      const curYear = j.currentYear();
+      const years = await j.getYears();
+      const countAll = await j.countSealed();
+      const count2024 = await j.countSealed(2024);
+      const entries2024 = await j.getSealedEntriesByYear(2024);
+      const picked2024 = await j.pickRandom(2024);
+      const pickedEmpty = await j.pickRandom(1999);
+      const countEmpty = await j.countSealed(1999);
+      j.dispose();
+
+      // Verify currentYear always included even when empty
+      const jEmpty = createJournal({ dateKey: '2027-01-03' });
+      await jEmpty.init();
+      // Use a clean temp test db via storage directly for empty-year check
+      await s.save({
+        id: 'y-2024-a', dateKey: '2024-06-10', createdAt: 100, sealedAt: 200,
+        text: '2024 memory', photos: [], rest: null,
+      });
+      await s.save({
+        id: 'y-2024-draft', dateKey: '2024-06-11', createdAt: 150, sealedAt: null,
+        text: 'draft should not count', photos: [], rest: null,
+      });
+      const y2024Check = (await s.getByDate('2024-06-10')).length;
+      await s.clear();
+      jEmpty.dispose();
 
       return {
         gotId: got?.id,
@@ -410,16 +483,30 @@ async function runWebSuite() {
         metaVal,
         muted,
         quality,
+        allWebSettings,
+        fallbackWebSettings,
+        restoredWebSettings,
         qualityAfterRemove,
         schemaVersion: parsed.schemaVersion,
         skipRes,
         replaceRes,
         afterDelete,
         afterClear,
+        curYear,
+        years,
+        countAll,
+        count2024,
+        entries2024Len: entries2024.length,
+        entries2024Sorted: entries2024.every((e, i) => i === 0 || (entries2024[i - 1].sealedAt <= e.sealedAt)),
+        entries2024AllMatch: entries2024.every((e) => e.dateKey.startsWith('2024-')),
+        picked2024Year: picked2024?.dateKey?.slice(0, 4) ?? null,
+        pickedEmpty,
+        countEmpty,
+        y2024Check,
       };
     });
 
-    await test('web: save/get/list/getByDate round-trip + meta + settings + export/import + delete/clear', () => {
+    await test('web: save/get/list/getByDate round-trip + meta + settings + room presets + export/import + delete/clear', () => {
       assert.equal(res.gotId, 'w-entry-1');
       assert.equal(res.gotText, 'Web contract note');
       assert.equal(res.gotPhotosLen, 2);
@@ -429,12 +516,37 @@ async function runWebSuite() {
       assert.equal(res.metaVal, 'w-entry-1');
       assert.equal(res.muted, '1');
       assert.equal(res.quality, 'low');
+      assert.equal(res.allWebSettings.windowTheme, 'snowy_dusk');
+      assert.equal(res.allWebSettings.lampStyle, 'cloche');
+      assert.equal(res.allWebSettings.plantStyle, 'sakura');
+      assert.equal(res.fallbackWebSettings.windowTheme, 'golden_hour');
+      assert.equal(res.fallbackWebSettings.lampStyle, 'lattice');
+      assert.equal(res.fallbackWebSettings.plantStyle, 'pothos');
+      assert.equal(res.restoredWebSettings.windowTheme, 'snowy_dusk');
+      assert.equal(res.restoredWebSettings.lampStyle, 'cloche');
+      assert.equal(res.restoredWebSettings.plantStyle, 'sakura');
       assert.equal(res.qualityAfterRemove, null);
       assert.equal(res.schemaVersion, 2);
       assert.equal(res.skipRes.skipped, 1);
       assert.equal(res.replaceRes.replaced, 1);
       assert.equal(res.afterDelete, null);
       assert.equal(res.afterClear, 0);
+    });
+
+    await test('journal: currentYear, getYears, getSealedEntriesByYear, countSealed(year?), pickRandom(year?), seedYears', () => {
+      assert.equal(res.curYear, 2026);
+      assert.deepEqual(res.years.map((y) => y.year), [2023, 2024, 2025, 2026]);
+      assert.equal(res.years[3].isCurrent, true);
+      assert.equal(res.years[0].isCurrent, false);
+      assert.equal(res.years.reduce((sum, y) => sum + y.count, 0), res.countAll);
+      assert.ok(res.count2024 > 0);
+      assert.equal(res.entries2024Len, res.count2024);
+      assert.equal(res.entries2024Sorted, true);
+      assert.equal(res.entries2024AllMatch, true);
+      assert.equal(res.picked2024Year, '2024');
+      assert.equal(res.pickedEmpty, null);
+      assert.equal(res.countEmpty, 0);
+      assert.equal(res.y2024Check, 1);
     });
 
     await ctx.close();

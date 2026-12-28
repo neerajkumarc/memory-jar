@@ -221,12 +221,94 @@ function cloneEntry(entry) {
 }
 
 /**
- * Create the local-only journal store.
- * @param {{ dateKey?: string|null, seed?: number|null, bus?: any }} [opts]
+ * Build realistic seeded sealed entries spanning past years ending in currentYear.
+ * @param {number} years
+ * @param {string} today
+ * @param {number | null} [totalCount]
+ * @returns {Entry[]}
  */
-export function createJournal({ dateKey = null, seed = null, bus = null } = {}) {
-  const isSeeded = Number.isFinite(seed) && Number(seed) > 0;
-  const seedCount = isSeeded ? Math.floor(Number(seed)) : 0;
+function buildSeedEntriesForYears(years, today, totalCount = null) {
+  const safeYears = Math.max(1, Math.min(20, Math.floor(Number(years) || 1)));
+  const baseDate = parseLocalDateKey(today);
+  const endYear = baseDate.getFullYear();
+  const startYear = endYear - safeYears + 1;
+  const rand = mulberry32(safeYears * 1103515245 + endYear * 31 + (totalCount ?? 0));
+  /** @type {Entry[]} */
+  const entries = [];
+  let seq = 0;
+
+  for (let y = startYear; y <= endYear; y++) {
+    const isEndYear = y === endYear;
+    const perYear = totalCount && totalCount > 0
+      ? Math.max(1, Math.floor(totalCount / safeYears) + (y - startYear < (totalCount % safeYears) ? 1 : 0))
+      : (isEndYear ? 12 : 10 + Math.floor(rand() * 11));
+
+    // Max valid day in this year (never on or after today in endYear)
+    const maxDay = isEndYear
+      ? new Date(baseDate.getTime() - 24 * 60 * 60 * 1000)
+      : new Date(y, 11, 28, 12, 0, 0, 0);
+    const minDay = new Date(y, 0, 5, 12, 0, 0, 0);
+    const spanMs = Math.max(0, maxDay.getTime() - minDay.getTime());
+
+    /** @type {Date[]} */
+    const dates = [];
+    for (let i = 0; i < perYear; i++) {
+      if (spanMs === 0) {
+        dates.push(new Date(minDay));
+        continue;
+      }
+      const frac = perYear === 1 ? 0.5 : (i / perYear) + (rand() * 0.7 / perYear);
+      const dt = new Date(minDay.getTime() + Math.min(1, frac) * spanMs);
+      dt.setHours(8 + Math.floor(rand() * 13), Math.floor(rand() * 60), 0, 0);
+      dates.push(dt);
+    }
+    dates.sort((a, b) => a.getTime() - b.getTime());
+
+    for (let i = 0; i < dates.length; i++) {
+      const d = dates[i];
+      const dk = formatLocalDateKey(d);
+      // Avoid duplicate entries on today even if today is early January
+      if (dk === today) continue;
+      const createdAt = d.getTime();
+      const sealedAt = createdAt + Math.floor((4 + rand() * 18) * 60 * 1000);
+
+      const angle = rand() * Math.PI * 2;
+      const radius = Math.sqrt(rand()) * 0.41;
+      const layer = i / Math.max(1, dates.length - 1);
+      const py = Math.max(0.22, Math.min(1.05, 0.22 + layer * 0.78 + (rand() - 0.5) * 0.05));
+
+      seq += 1;
+      entries.push({
+        id: `seed-${y}-${String(i + 1).padStart(3, '0')}`,
+        dateKey: dk,
+        createdAt,
+        sealedAt,
+        text: SEED_SNIPPETS[(seq - 1) % SEED_SNIPPETS.length],
+        photos: [],
+        rest: {
+          p: [Math.cos(angle) * radius, py, Math.sin(angle) * radius],
+          q: randomTiltQuaternion(rand),
+        },
+      });
+    }
+  }
+
+  return entries;
+}
+
+/**
+ * Create the local-only journal store.
+ * @param {{ dateKey?: string|null, seed?: number|null, seedYears?: number|null, bus?: any }} [opts]
+ */
+export function createJournal({ dateKey = null, seed = null, seedYears = null, bus = null } = {}) {
+  const hasSeedCount = Number.isFinite(seed) && Number(seed) > 0;
+  const hasSeedYears = Number.isFinite(seedYears) && Number(seedYears) > 0;
+  const isSeeded = hasSeedCount || hasSeedYears;
+  const seedCount = hasSeedCount ? Math.floor(Number(seed)) : 0;
+  const seedYearCount = hasSeedYears ? Math.floor(Number(seedYears)) : 0;
+  const seedSignature = hasSeedYears
+    ? `years:${seedYearCount}:count:${seedCount}`
+    : (hasSeedCount ? `count:${seedCount}` : '');
   const dbName = isSeeded ? SEED_DB_NAME : DB_NAME;
 
   const storage = getStorage({ dbName });
@@ -235,6 +317,16 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
 
   function currentTodayKey() {
     return resolveTodayKey(dateKey);
+  }
+
+  function currentYear() {
+    return Number(currentTodayKey().slice(0, 4));
+  }
+
+  /** @param {Entry} entry */
+  function entryYear(entry) {
+    if (!entry || typeof entry.dateKey !== 'string') return NaN;
+    return Number(entry.dateKey.slice(0, 4));
   }
 
   /** @returns {Promise<any>} */
@@ -246,13 +338,20 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
       if (isSeeded) {
         const existingEntries = await storage.list();
         const storedSeed = await storage.getMeta('seedCount');
-        if (existingEntries.length === 0 || storedSeed !== seedCount) {
+        const storedSig = await storage.getMeta('seedSignature');
+        const matches = storedSig
+          ? storedSig === seedSignature
+          : (!hasSeedYears && storedSeed === seedCount);
+        if (existingEntries.length === 0 || !matches) {
           await storage.clear();
-          const fakeEntries = buildSeedEntries(seedCount, currentTodayKey());
+          const fakeEntries = hasSeedYears
+            ? buildSeedEntriesForYears(seedYearCount, currentTodayKey(), hasSeedCount ? seedCount : null)
+            : buildSeedEntries(seedCount, currentTodayKey());
           for (const entry of fakeEntries) {
             await storage.save(entry);
           }
           await storage.setMeta('seedCount', seedCount);
+          await storage.setMeta('seedSignature', seedSignature);
         }
       }
 
@@ -442,14 +541,22 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
   }
 
   /**
-   * Pick uniformly at random from ALL sealed entries.
+   * Pick uniformly at random from sealed entries (optionally filtered to one year).
    * Never picks the same note twice in a row when 2 or more exist.
+   * @param {number | string | null} [year]
    * @returns {Promise<Entry | null>}
    */
-  async function pickRandom() {
+  async function pickRandom(year = null) {
     await init();
+    const filterYear = year !== null && year !== undefined ? Number(year) : null;
     const all = await storage.list();
-    const sealed = all.filter((e) => e.sealedAt !== null);
+    const sealed = all.filter((e) => {
+      if (e.sealedAt === null) return false;
+      if (filterYear !== null && Number.isFinite(filterYear)) {
+        return entryYear(e) === filterYear;
+      }
+      return true;
+    });
     if (sealed.length === 0) return null;
 
     const lastPickedId = await storage.getMeta('lastPickedId');
@@ -505,6 +612,34 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
   }
 
   /**
+   * Return sorted ascending list of years that have sealed entries, always including currentYear().
+   * @returns {Promise<Array<{ year: number, count: number, isCurrent: boolean }>>}
+   */
+  async function getYears() {
+    await init();
+    const all = await storage.list();
+    const cur = currentYear();
+    /** @type {Map<number, number>} */
+    const counts = new Map();
+    counts.set(cur, 0);
+
+    for (const e of all) {
+      if (e.sealedAt === null) continue;
+      const y = entryYear(e);
+      if (!Number.isFinite(y)) continue;
+      counts.set(y, (counts.get(y) ?? 0) + 1);
+    }
+
+    return [...counts.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([year, count]) => ({
+        year,
+        count,
+        isCurrent: year === cur,
+      }));
+  }
+
+  /**
    * Return all sealed entries (for physics restore at boot — never rendered as a UI list).
    * @returns {Promise<Entry[]>}
    */
@@ -518,15 +653,38 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
   }
 
   /**
-   * Count of sealed notes currently in the jar.
+   * Return sealed entries for a given year sorted by sealedAt ascending.
+   * @param {number | string} year
+   * @returns {Promise<Entry[]>}
+   */
+  async function getSealedEntriesByYear(year) {
+    const targetYear = Number(year);
+    if (!Number.isFinite(targetYear)) return [];
+    await init();
+    const all = await storage.list();
+    return all
+      .filter((e) => e.sealedAt !== null && entryYear(e) === targetYear)
+      .sort((a, b) => (a.sealedAt ?? 0) - (b.sealedAt ?? 0))
+      .map(cloneEntry);
+  }
+
+  /**
+   * Count of sealed notes currently in the jar (optionally filtered to one year).
+   * @param {number | string | null} [year]
    * @returns {Promise<number>}
    */
-  async function countSealed() {
+  async function countSealed(year = null) {
     await init();
+    const filterYear = year !== null && year !== undefined ? Number(year) : null;
     const all = await storage.list();
     let count = 0;
     for (const e of all) {
-      if (e.sealedAt !== null) count += 1;
+      if (e.sealedAt === null) continue;
+      if (filterYear !== null && Number.isFinite(filterYear)) {
+        if (entryYear(e) === filterYear) count += 1;
+      } else {
+        count += 1;
+      }
     }
     return count;
   }
@@ -665,7 +823,7 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
   }
 
   function seedInfo() {
-    return isSeeded ? { seed: seedCount, dbName } : null;
+    return isSeeded ? { seed: seedCount, seedYears: seedYearCount || null, dbName } : null;
   }
 
   function dispose() {
@@ -676,6 +834,8 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
   return {
     init,
     todayKey: currentTodayKey,
+    currentYear,
+    getYears,
     getDraft,
     getActiveDraft,
     getStoredDraft,
@@ -689,6 +849,7 @@ export function createJournal({ dateKey = null, seed = null, bus = null } = {}) 
     discard,
     forget,
     getSealedEntries,
+    getSealedEntriesByYear,
     countSealed,
     exportBackup,
     exportBackupZip,

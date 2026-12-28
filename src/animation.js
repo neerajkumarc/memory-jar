@@ -9,7 +9,15 @@ import { createReader } from './ui/reader.js';
 import { disintegratePage, disintegrateDraftContent } from './ui/disintegrate.js';
 import { createCalendar } from './ui/calendar.js';
 import { createHud } from './ui/hud.js';
+import { createCustomizePanel } from './ui/customize.js';
 import { createSound } from './ui/sound.js';
+import {
+  ROOM_DEFAULTS,
+  getWindowPreset,
+  getLampPreset,
+  getPlantPreset,
+  normalizeRoomSettings,
+} from './core/roomPresets.js';
 
 function prefersReducedMotion() {
   return typeof window.matchMedia === 'function'
@@ -74,17 +82,22 @@ function createDustMotes(scene) {
   geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 2));
 
   const uTime = { value: 0 };
+  const uColor = { value: new THREE.Color(0xffe8b8) };
+  const uOpacity = { value: 0.56 };
   const mat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     uniforms: {
       uTime,
+      uColor,
+      uOpacity,
       uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 1.5) },
     },
     vertexShader: /* glsl */ `
       attribute vec2 aSeed;
       uniform float uTime;
+      uniform float uOpacity;
       uniform float uPixelRatio;
       varying float vAlpha;
       void main() {
@@ -96,19 +109,20 @@ function createDustMotes(scene) {
         p.x += sin(uTime * 0.42 + phase) * 0.14;
         p.z += cos(uTime * 0.34 + phase * 1.3) * 0.09;
         // Fade softly at bottom & top of sunbeam
-        vAlpha = smoothstep(0.0, 0.16, h) * (1.0 - smoothstep(0.82, 1.0, h)) * 0.56;
+        vAlpha = smoothstep(0.0, 0.16, h) * (1.0 - smoothstep(0.82, 1.0, h)) * uOpacity;
         vec4 mv = modelViewMatrix * vec4(p, 1.0);
         gl_PointSize = (18.0 * uPixelRatio) / max(-mv.z, 0.5);
         gl_Position = projectionMatrix * mv;
       }
     `,
     fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
       varying float vAlpha;
       void main() {
         float d = length(gl_PointCoord - vec2(0.5));
         if (d > 0.5) discard;
         float glow = smoothstep(0.5, 0.04, d);
-        gl_FragColor = vec4(1.0, 0.91, 0.72, glow * vAlpha);
+        gl_FragColor = vec4(uColor, glow * vAlpha);
       }
     `,
   });
@@ -129,10 +143,16 @@ function createDustMotes(scene) {
     mat.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, level === 'low' ? 1.0 : (level === 'med' ? 1.5 : 1.75));
   }
 
+  function setTint(hex, opacity) {
+    if (hex !== undefined) uColor.value.setHex(hex);
+    if (typeof opacity === 'number') uOpacity.value = opacity;
+  }
+
   return {
     points,
     update,
     setQuality,
+    setTint,
     dispose() {
       points.removeFromParent();
       geo.dispose();
@@ -194,8 +214,12 @@ const SCENE_MAX_X = 2.65;
  */
 export function createAnimationSystem(ctx) {
   const { scene, camera, bus, jar, notes, journal, environment, lighting, root, canvas, flags, onShadowDirty } = ctx;
+  const saveRoomSetting = typeof ctx.saveRoomSetting === 'function' ? ctx.saveRoomSetting : () => {};
+  const currentRoomSettings = normalizeRoomSettings(ctx.initialRoom ?? ROOM_DEFAULTS);
   const sound = createSound();
   const dust = createDustMotes(scene);
+  const initialWindowPreset = getWindowPreset(currentRoomSettings.windowTheme);
+  dust.setTint(initialWindowPreset.dustTint, initialWindowPreset.dustOpacity);
 
   const sm = createStateMachine((next, prev) => {
     bus.emit(EVENTS.STATE_CHANGE, next, prev);
@@ -223,11 +247,20 @@ export function createAnimationSystem(ctx) {
   const isDemoMode = flags?.demo !== null && flags?.demo !== undefined;
   /** @type {any[]} */
   let demoEntries = [];
+  const currentYear = typeof journal.currentYear === 'function'
+    ? journal.currentYear()
+    : Number(String(journal.todayKey()).slice(0, 4));
+  let activeYear = currentYear;
+  /** @type {Array<{ year: number, count: number, isCurrent: boolean }>} */
+  let yearsList = [{ year: currentYear, count: 0, isCurrent: true }];
   let sealedCount = 0;
   let hasSealedToday = false;
   let activeDraft = null;
   let currentEntry = null;
   let editingFromJar = false;
+  let cupboardViewOpen = false;
+  let lastCupboardFocusedYear = null;
+  let cupboardCoastUntil = 0;
   /** @type {any} */
   let idleSheet = null;
   /** @type {any} */
@@ -361,39 +394,242 @@ export function createAnimationSystem(ctx) {
     }
   }
 
+  function computeDemoYears() {
+    /** @type {Map<number, number>} */
+    const counts = new Map();
+    counts.set(currentYear, 0);
+    for (const e of demoEntries) {
+      const yr = Number(String(e?.dateKey || '').slice(0, 4));
+      if (Number.isFinite(yr)) counts.set(yr, (counts.get(yr) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([year, count]) => ({ year, count, isCurrent: year === currentYear }));
+  }
+
+  async function getEntriesForYear(year) {
+    if (isDemoMode) {
+      return demoEntries.filter((e) => Number(String(e?.dateKey || '').slice(0, 4)) === year);
+    }
+    if (typeof journal.getSealedEntriesByYear === 'function') {
+      return journal.getSealedEntriesByYear(year);
+    }
+    const all = await journal.getSealedEntries();
+    return all.filter((e) => Number(String(e?.dateKey || '').slice(0, 4)) === year);
+  }
+
+  async function syncYearData() {
+    if (isDemoMode) {
+      yearsList = computeDemoYears();
+    } else if (typeof journal.getYears === 'function') {
+      yearsList = await journal.getYears();
+    } else {
+      const all = await journal.getSealedEntries();
+      const counts = new Map([[currentYear, 0]]);
+      for (const e of all) {
+        const yr = Number(String(e?.dateKey || '').slice(0, 4));
+        if (Number.isFinite(yr)) counts.set(yr, (counts.get(yr) ?? 0) + 1);
+      }
+      yearsList = Array.from(counts.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([year, count]) => ({ year, count, isCurrent: year === currentYear }));
+    }
+    if (!yearsList.some((y) => y.year === currentYear)) {
+      yearsList.push({ year: currentYear, count: 0, isCurrent: true });
+      yearsList.sort((a, b) => a.year - b.year);
+    }
+    if (!yearsList.some((y) => y.year === activeYear)) {
+      activeYear = currentYear;
+    }
+    const activeMeta = yearsList.find((y) => y.year === activeYear);
+    sealedCount = activeMeta ? activeMeta.count : 0;
+    jar.setYear(activeYear);
+    // Shelf never duplicates whichever jar is currently on the desk, and always holds next year's jar!
+    environment.cupboard?.setYears?.(getShelfYearsList(), activeYear);
+  }
+
+  function getShelfYearsList() {
+    const shelf = yearsList
+      .filter((y) => y.year !== activeYear)
+      .map((y) => ({ ...y, isFuture: false }));
+    shelf.push({
+      year: currentYear + 1,
+      count: 0,
+      isCurrent: false,
+      isFuture: true,
+    });
+    return shelf.sort((a, b) => a.year - b.year);
+  }
+
   async function refreshMeta() {
     if (isDemoMode) {
-      sealedCount = demoEntries.length;
       hasSealedToday = false;
       activeDraft = null;
+      await syncYearData();
       return;
     }
-    sealedCount = await journal.countSealed();
     hasSealedToday = await journal.hasSealedToday();
     activeDraft = await journal.getStoredDraft();
+    await syncYearData();
+  }
 
-    // Update dynamic tag year from sealed entries (defaults to current year)
-    try {
-      const entries = await journal.getSealedEntries();
-      if (entries.length > 0) {
-        const latest = entries[entries.length - 1];
-        const yr = String(latest.dateKey || '').slice(0, 4);
-        if (/^\d{4}$/.test(yr)) jar.setYear(Number(yr));
-      } else {
-        jar.setYear(new Date().getFullYear());
-      }
-    } catch {
-      jar.setYear(new Date().getFullYear());
+  async function switchActiveYear(year, { restoreNotes = true } = {}) {
+    const targetYear = Number(year);
+    if (!Number.isFinite(targetYear)) return activeYear;
+    activeYear = targetYear;
+    const entries = await getEntriesForYear(activeYear);
+    if (restoreNotes) notes.restore(entries);
+    jar.setYear(activeYear);
+    sealedCount = entries.length;
+    environment.cupboard?.setYears?.(getShelfYearsList(), activeYear);
+    onShadowDirty?.();
+    syncHud();
+    return activeYear;
+  }
+
+  function getCupboardCameraPose() {
+    const base = environment.cupboard?.getCameraPose?.() ?? {
+      position: new THREE.Vector3(0, -0.68, 5.45),
+      target: new THREE.Vector3(0, -1.58, 1.22),
+    };
+    const aspect = Math.max(0.32, camera.aspect || (window.innerWidth / window.innerHeight));
+    if (aspect >= 0.85) {
+      return {
+        position: base.position.clone(),
+        target: base.target.clone(),
+      };
     }
+    const vFovRad = THREE.MathUtils.degToRad(camera.fov || 32);
+    const tanHalf = Math.tan(vFovRad * 0.5);
+    const baseDist = base.position.distanceTo(base.target);
+    const minDist = 1.42 / (tanHalf * aspect);
+    const dist = Math.min(11.4, Math.max(baseDist, minDist));
+    const dir = base.position.clone().sub(base.target).normalize();
+    const target = base.target.clone();
+    target.y -= 0.14;
+    const position = target.clone().addScaledVector(dir, dist);
+    return { position, target };
   }
 
   function syncHud() {
+    const shelfYears = getShelfYearsList();
+    const focusedYear = cupboardViewOpen
+      ? (environment.cupboard?.getFocusedYear?.() ?? shelfYears[0]?.year ?? (currentYear + 1))
+      : activeYear;
+    lastCupboardFocusedYear = focusedYear;
+    const focusedMeta = shelfYears.find((y) => y.year === focusedYear);
     hud.setState(sm.get(), {
       sealedCount,
       hasSealedToday,
       hasActiveDraft: Boolean(activeDraft),
       muted: sound.isMuted(),
+      activeYear,
+      currentYear,
+      cupboardOpen: cupboardViewOpen,
+      cupboardYear: focusedYear,
+      cupboardYearCount: focusedMeta?.count ?? 0,
+      cupboardYearIsFuture: Boolean(focusedMeta?.isFuture),
+      cupboardIsCurrentOnDesk: focusedYear === activeYear,
+      cupboardYearsCount: shelfYears.length,
     });
+  }
+
+  function applyWindowTheme(id, { persist = true } = {}) {
+    const preset = environment.setWindowTheme(id);
+    lighting.applyWindowPreset(preset);
+    dust.setTint(preset.dustTint, preset.dustOpacity);
+    currentRoomSettings.windowTheme = preset.id;
+    customize?.setValues?.(currentRoomSettings);
+    if (persist) saveRoomSetting('windowTheme', preset.id);
+    onShadowDirty?.();
+    return preset.id;
+  }
+
+  function applyLampStyle(id, { persist = true } = {}) {
+    const cfg = environment.setLampStyle(id);
+    if (cfg) lighting.applyLampConfig(cfg);
+    currentRoomSettings.lampStyle = cfg?.id ?? getLampPreset(id).id;
+    customize?.setValues?.(currentRoomSettings);
+    if (persist) saveRoomSetting('lampStyle', currentRoomSettings.lampStyle);
+    onShadowDirty?.();
+    return currentRoomSettings.lampStyle;
+  }
+
+  function applyPlantStyle(id, { persist = true } = {}) {
+    const plantId = environment.setPlantStyle(id);
+    currentRoomSettings.plantStyle = plantId ?? getPlantPreset(id).id;
+    customize?.setValues?.(currentRoomSettings);
+    if (persist) saveRoomSetting('plantStyle', currentRoomSettings.plantStyle);
+    onShadowDirty?.();
+    return currentRoomSettings.plantStyle;
+  }
+
+  async function openCupboard() {
+    if (inSequence || !sm.is(STATES.IDLE) || !environment.cupboard || cupboardViewOpen) return;
+    if (calendar.isOpen()) calendar.close();
+    if (customize.isOpen()) customize.close();
+    inSequence = true;
+    cupboardViewOpen = true;
+    inPaperView = true;
+    cupboardCoastUntil = performance.now() + 2200;
+    hud.setCupboardExpanded?.(true);
+    try {
+      await syncYearData();
+      syncHud();
+      const pose = getCupboardCameraPose();
+      await tweenCamera(pose.position, pose.target, 0.78);
+      await environment.cupboard.open({
+        onDoorStart: () => sound.play('cupboard_open'),
+      });
+      onShadowDirty?.();
+      syncHud();
+    } finally {
+      inSequence = false;
+    }
+  }
+
+  async function closeCupboard() {
+    if (inSequence || !cupboardViewOpen) return;
+    inSequence = true;
+    cupboardCoastUntil = performance.now() + 1800;
+    try {
+      await environment.cupboard.close({
+        onDoorStart: () => sound.play('cupboard_close'),
+      });
+      await tweenCamera(basePose.position, basePose.target, 0.72);
+      cupboardViewOpen = false;
+      inPaperView = false;
+      panX = 0;
+      panTargetX = 0;
+      panVelocityX = 0;
+      hud.setCupboardExpanded?.(false);
+      onShadowDirty?.();
+      syncHud();
+    } finally {
+      inSequence = false;
+    }
+  }
+
+  async function selectYearFromCupboard(year) {
+    if (inSequence) return;
+    const targetYear = Number(year);
+    if (!Number.isFinite(targetYear)) return;
+    if (targetYear > currentYear) {
+      sound.play('glass_clink', 0.42);
+      hud.toast('Use this next year');
+      return;
+    }
+    if (cupboardViewOpen) {
+      environment.cupboard?.snapToYear?.(targetYear);
+      cupboardCoastUntil = performance.now() + 800;
+      if (!prefersReducedMotion()) {
+        await new Promise((resolve) => window.setTimeout(resolve, 180));
+      }
+      await switchActiveYear(targetYear);
+      await closeCupboard();
+      return;
+    }
+    await switchActiveYear(targetYear);
   }
 
   const editor = createEditor({
@@ -430,6 +666,13 @@ export function createAnimationSystem(ctx) {
     onSelectEntry: (entry) => { void handlePickEntry(entry); },
   });
 
+  const customize = createCustomizePanel({
+    root,
+    onSelectWindow: (id) => { applyWindowTheme(id); },
+    onSelectLamp: (id) => { applyLampStyle(id); },
+    onSelectPlant: (id) => { applyPlantStyle(id); },
+  });
+
   const hud = createHud({
     root,
     onPick: () => { void handlePick(); },
@@ -440,8 +683,36 @@ export function createAnimationSystem(ctx) {
         calendar.close();
         return;
       }
+      if (customize.isOpen()) customize.close();
       const entries = isDemoMode ? demoEntries : await journal.getSealedEntries();
-      calendar.open(entries);
+      calendar.open(entries, { initialYear: activeYear });
+    },
+    onCupboard: () => {
+      if (cupboardViewOpen) void closeCupboard();
+      else void openCupboard();
+    },
+    onCupboardStep: (dir) => {
+      if (!cupboardViewOpen || inSequence) return;
+      environment.cupboard?.stepYear?.(dir);
+      cupboardCoastUntil = performance.now() + 900;
+      syncHud();
+    },
+    onCupboardSelectFocused: () => {
+      if (!cupboardViewOpen || inSequence) return;
+      const focused = environment.cupboard?.getFocusedYear?.();
+      if (focused !== null && focused !== undefined) {
+        void selectYearFromCupboard(focused);
+      }
+    },
+    onCupboardClose: () => { void closeCupboard(); },
+    onCustomize: () => {
+      if (inSequence || !sm.is(STATES.IDLE)) return;
+      if (calendar.isOpen()) calendar.close();
+      customize.open(currentRoomSettings);
+    },
+    onReturnCurrentYear: () => {
+      if (inSequence || !sm.is(STATES.IDLE)) return;
+      void switchActiveYear(currentYear);
     },
     onMute: (m) => {
       sound.setMuted(m);
@@ -506,18 +777,18 @@ export function createAnimationSystem(ctx) {
           }
 
           const res = await journal.commitImportedBackup(parsed, { duplicateStrategy });
-          const sealed = await journal.getSealedEntries();
-          notes.restore(sealed);
           await refreshMeta();
+          const yearEntries = await getEntriesForYear(activeYear);
+          notes.restore(yearEntries);
           syncHud();
           hud.toast(`Added ${res?.added ?? 0}, replaced ${res?.replaced ?? 0}, skipped ${res?.skipped ?? 0}`);
         } else {
           const res = await journal.importBackupFile(file);
-          const sealed = await journal.getSealedEntries();
-          notes.restore(sealed);
           await refreshMeta();
+          const yearEntries = await getEntriesForYear(activeYear);
+          notes.restore(yearEntries);
           syncHud();
-          hud.toast(`Restored ${res?.importedCount ?? sealed.length} notes`);
+          hud.toast(`Restored ${res?.importedCount ?? yearEntries.length} notes`);
         }
       } catch (err) {
         hud.toast(err?.message ? `Import failed: ${err.message}` : 'Could not import that file');
@@ -689,6 +960,13 @@ export function createAnimationSystem(ctx) {
 
   async function handleOpenEditor() {
     if (inSequence || !sm.is(STATES.IDLE)) return;
+    if (cupboardViewOpen) {
+      await closeCupboard();
+    }
+    if (activeYear !== currentYear) {
+      await switchActiveYear(currentYear);
+    }
+    if (customize.isOpen()) customize.close();
     inSequence = true;
     inPaperView = true;
     try {
@@ -1047,6 +1325,14 @@ export function createAnimationSystem(ctx) {
 
   async function handlePickEntry(picked) {
     if (inSequence || !sm.is(STATES.IDLE) || !picked) return;
+    const entryYear = Number(String(picked.dateKey || '').slice(0, 4));
+    if (cupboardViewOpen) {
+      await closeCupboard();
+    }
+    if (Number.isFinite(entryYear) && entryYear !== activeYear) {
+      await switchActiveYear(entryYear);
+    }
+    if (customize.isOpen()) customize.close();
     inSequence = true;
     try {
       sm.set(STATES.PICKING);
@@ -1085,9 +1371,13 @@ export function createAnimationSystem(ctx) {
       hud.toast('The jar is empty');
       return;
     }
-    const picked = isDemoMode
-      ? demoEntries[Math.floor(Math.random() * demoEntries.length)]
-      : await journal.pickRandom();
+    let picked = null;
+    if (isDemoMode) {
+      const pool = await getEntriesForYear(activeYear);
+      if (pool.length > 0) picked = pool[Math.floor(Math.random() * pool.length)];
+    } else {
+      picked = await journal.pickRandom(activeYear);
+    }
     if (!picked) {
       hud.toast('The jar is empty');
       return;
@@ -1243,9 +1533,29 @@ export function createAnimationSystem(ctx) {
   let dragStartPan = 0;
   let lastDragX = 0;
   let lastDragAt = 0;
+  let isCupboardDragging = false;
+  let cupboardDragPointerId = -1;
+  let cupboardDragStartX = 0;
+  let cupboardLastDragX = 0;
   const canPan = () => (panMaxX - panMinX) > 0.04;
 
   function onPointerMove(e) {
+    // Horizontal drag rolls the cupboard turntable smoothly while cupboard is open
+    if (cupboardViewOpen && cupboardDragPointerId === e.pointerId && !inSequence) {
+      const dx = e.clientX - cupboardDragStartX;
+      if (!isCupboardDragging && Math.abs(dx) > 5) {
+        isCupboardDragging = true;
+        try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      }
+      if (isCupboardDragging) {
+        const stepDx = e.clientX - cupboardLastDragX;
+        cupboardLastDragX = e.clientX;
+        environment.cupboard?.rollBy?.(stepDx * 0.0085);
+        cupboardCoastUntil = performance.now() + 900;
+      }
+      return;
+    }
+
     // Handle horizontal drag panning on narrow/phone viewports first (zero raycasts!)
     if (dragPointerId === e.pointerId && canPan() && sm.is(STATES.IDLE) && !inSequence && !inPaperView) {
       const dx = e.clientX - dragStartX;
@@ -1288,13 +1598,20 @@ export function createAnimationSystem(ctx) {
     hoverNdc.set(pointerX, pointerY);
     raycaster.setFromCamera(hoverNdc, camera);
 
+    if (cupboardViewOpen) {
+      const hitArchiveJar = environment.cupboard?.hitTestJar?.(raycaster) !== null;
+      canvas.style.cursor = hitArchiveJar ? 'pointer' : 'grab';
+      return;
+    }
+
     const hitPaper = Boolean(idleSheet?.mesh?.visible && raycaster.intersectObject(idleSheet.mesh, true).length > 0);
     const hitSparePaper = Boolean(environment?.sparePaper?.visible && raycaster.intersectObject(environment.sparePaper, true).length > 0);
     const hitPencil = Boolean(environment?.pencil && raycaster.intersectObject(environment.pencil, true).length > 0);
     const hitLantern = Boolean(environment?.lantern && raycaster.intersectObject(environment.lantern, true).length > 0);
+    const hitDoor = Boolean(environment?.cupboard?.hitTestDoor?.(raycaster));
     const hitJar = raycaster.intersectObject(jar.wobblePivot, true).length > 0;
 
-    canvas.style.cursor = (hitPaper || hitSparePaper || hitPencil || hitLantern || hitJar) ? 'pointer' : 'default';
+    canvas.style.cursor = (hitPaper || hitSparePaper || hitPencil || hitLantern || hitDoor || hitJar) ? 'pointer' : 'default';
     wasHoveringJar = hitJar;
   }
 
@@ -1305,6 +1622,13 @@ export function createAnimationSystem(ctx) {
     downX = e.clientX;
     downY = e.clientY;
     downT = performance.now();
+    if (cupboardViewOpen && !inSequence) {
+      cupboardDragPointerId = e.pointerId;
+      cupboardDragStartX = e.clientX;
+      cupboardLastDragX = e.clientX;
+      isCupboardDragging = false;
+      return;
+    }
     if (canPan() && sm.is(STATES.IDLE) && !inSequence && !inPaperView) {
       dragPointerId = e.pointerId;
       dragStartX = e.clientX;
@@ -1315,6 +1639,14 @@ export function createAnimationSystem(ctx) {
       isPanning = false;
       panVelocityX = 0;
     }
+  }
+  function endCupboardDrag(pointerId) {
+    if (cupboardDragPointerId !== pointerId) return false;
+    const wasDragging = isCupboardDragging;
+    cupboardDragPointerId = -1;
+    isCupboardDragging = false;
+    try { canvas.releasePointerCapture(pointerId); } catch { /* ignore */ }
+    return wasDragging;
   }
   function endDrag(pointerId) {
     if (dragPointerId !== pointerId) return;
@@ -1330,16 +1662,33 @@ export function createAnimationSystem(ctx) {
     }
   }
   function onPointerCancel(e) {
+    endCupboardDrag(e.pointerId);
     endDrag(e.pointerId);
   }
   function onPointerUp(e) {
+    const wasCupboardDragging = endCupboardDrag(e.pointerId);
     const wasDragging = isPanning;
     endDrag(e.pointerId);
-    if (wasDragging || Math.hypot(e.clientX - downX, e.clientY - downY) > 10 || performance.now() - downT > 420) return;
+    if (wasCupboardDragging || wasDragging || Math.hypot(e.clientX - downX, e.clientY - downY) > 10 || performance.now() - downT > 420) return;
     if (!sm.is(STATES.IDLE) || inSequence) return;
     const rect = canvas.getBoundingClientRect();
     pointerNdc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(pointerNdc, camera);
+
+    // While cupboard is open, clicking any archive jar selects that year & closes shelf
+    if (cupboardViewOpen) {
+      const hitYear = environment.cupboard?.hitTestJar?.(raycaster);
+      if (hitYear !== null && hitYear !== undefined) {
+        void selectYearFromCupboard(hitYear);
+      }
+      return;
+    }
+
+    // Closed cupboard doors/knobs beneath the desk -> open past-years shelf
+    if (environment.cupboard?.hitTestDoor?.(raycaster)) {
+      void openCupboard();
+      return;
+    }
 
     // Paper sheet, spare paper, or yellow pencil -> open writer (paper lifts & camera zooms cleanly!)
     if (idleSheet?.mesh?.visible && raycaster.intersectObject(idleSheet.mesh, true).length > 0) {
@@ -1355,7 +1704,7 @@ export function createAnimationSystem(ctx) {
       return;
     }
 
-    // Ceramic lattice lamp -> smoothly toggle on / off
+    // Active desk lamp -> smoothly toggle on / off
     if (environment?.lantern && raycaster.intersectObject(environment.lantern, true).length > 0) {
       const next = !lighting.isLanternOn();
       lighting.setLanternOn(next);
@@ -1375,10 +1724,39 @@ export function createAnimationSystem(ctx) {
     }
   }
 
+  function onWheel(e) {
+    if (!cupboardViewOpen || inSequence) return;
+    e.preventDefault();
+    const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    environment.cupboard?.rollBy?.(delta * 0.0045);
+    cupboardCoastUntil = performance.now() + 900;
+  }
+
+  function onKeydown(e) {
+    if (!cupboardViewOpen || inSequence) return;
+    if (calendar.isOpen() || customize.isOpen()) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      void closeCupboard();
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      environment.cupboard?.stepYear?.(-1);
+      cupboardCoastUntil = performance.now() + 900;
+      syncHud();
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      environment.cupboard?.stepYear?.(1);
+      cupboardCoastUntil = performance.now() + 900;
+      syncHud();
+    }
+  }
+
   window.addEventListener('pointermove', onPointerMove, { passive: true });
+  window.addEventListener('keydown', onKeydown);
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerCancel);
+  canvas.addEventListener('wheel', onWheel, { passive: false });
 
   function update(dt) {
     const reduced = prefersReducedMotion();
@@ -1413,13 +1791,23 @@ export function createAnimationSystem(ctx) {
     notes.setWobble?.(jar.wobblePivot.rotation.z);
     notes.update(dt);
     dust.update(dt, reduced);
+
+    if (cupboardViewOpen) {
+      const focused = environment.cupboard?.getFocusedYear?.();
+      if (focused !== undefined && focused !== lastCupboardFocusedYear) {
+        syncHud();
+      }
+    }
   }
 
   const isActive = () =>
     inSequence ||
     camTweenActive ||
     isPanning ||
+    isCupboardDragging ||
     Math.abs(panTargetX - panX) > 0.002 ||
+    Boolean(environment.cupboard?.isTransitioning?.()) ||
+    (cupboardViewOpen && performance.now() < cupboardCoastUntil) ||
     Boolean(jar.isWobbling?.()) ||
     notes.isActive?.() ||
     sm.isTransitioning?.() ||
@@ -1436,7 +1824,15 @@ export function createAnimationSystem(ctx) {
     dust,
     isActive,
     needsShadowUpdate,
-    resize: () => { if (!inPaperView) applyHeroFraming(true); },
+    resize: () => {
+      if (cupboardViewOpen && !inSequence) {
+        const pose = getCupboardCameraPose();
+        camera.position.copy(pose.position);
+        camera.lookAt(pose.target);
+        return;
+      }
+      if (!inPaperView) applyHeroFraming(true);
+    },
     update,
     setBasePose(pos, target) {
       basePose.position.copy(pos);
@@ -1446,17 +1842,28 @@ export function createAnimationSystem(ctx) {
     },
     getMatchedSheetPose,
     getBasePose: () => basePose,
+    setWindowTheme: (id) => applyWindowTheme(id),
+    setLampStyle: (id) => applyLampStyle(id),
+    setPlantStyle: (id) => applyPlantStyle(id),
+    openCupboard,
+    closeCupboard,
+    selectYear: (year) => selectYearFromCupboard(year),
+    getActiveYear: () => activeYear,
+    getYears: () => yearsList.map((y) => ({ ...y })),
+    getRoomSettings: () => ({ ...currentRoomSettings }),
     async start() {
       await journal.init?.();
       await jar.tagReadyPromise;
 
       if (isDemoMode) {
         demoEntries = notes.buildDemoEntries(flags.demo);
-        notes.restore(demoEntries);
-        jar.setYear(new Date().getFullYear());
+        await syncYearData();
+        const yearEntries = await getEntriesForYear(activeYear);
+        notes.restore(yearEntries);
       } else {
-        const sealed = await journal.getSealedEntries();
-        notes.restore(sealed);
+        await syncYearData();
+        const yearEntries = await getEntriesForYear(activeYear);
+        notes.restore(yearEntries);
       }
 
       await refreshMeta();
@@ -1470,9 +1877,11 @@ export function createAnimationSystem(ctx) {
       if (disposed) return;
       disposed = true;
       window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('keydown', onKeydown);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerCancel);
+      canvas.removeEventListener('wheel', onWheel);
       if (idleSheet) {
         scene.remove(idleSheet.mesh);
         idleSheet.dispose?.();
@@ -1480,6 +1889,7 @@ export function createAnimationSystem(ctx) {
       }
       removeAnimSheet();
       dust.dispose();
+      customize.dispose();
       editor.dispose();
       reader.dispose();
       calendar.dispose();

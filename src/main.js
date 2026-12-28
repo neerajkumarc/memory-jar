@@ -10,7 +10,54 @@ import { createNotes } from './notes.js';
 import { createAnimationSystem } from './animation.js';
 import { createPostProcessing } from './post-processing.js';
 import { createJournal } from './data/journal.js';
+import { getStorage } from './data/storage.js';
+import {
+  WINDOW_THEME_KEY,
+  LAMP_STYLE_KEY,
+  PLANT_STYLE_KEY,
+  ROOM_DEFAULTS,
+  getWindowPreset,
+  normalizeRoomSettings,
+} from './core/roomPresets.js';
 import { createLoadingOverlay, createDebugPanel } from './ui.js';
+
+const ROOM_SETTING_STORAGE_KEYS = {
+  windowTheme: WINDOW_THEME_KEY,
+  lampStyle: LAMP_STYLE_KEY,
+  plantStyle: PLANT_STYLE_KEY,
+};
+
+async function loadInitialRoomSettings() {
+  try {
+    const store = getStorage();
+    const all = await store.settings.getAll();
+    return normalizeRoomSettings(all);
+  } catch {
+    try {
+      return normalizeRoomSettings({
+        windowTheme: window.localStorage?.getItem(WINDOW_THEME_KEY),
+        lampStyle: window.localStorage?.getItem(LAMP_STYLE_KEY),
+        plantStyle: window.localStorage?.getItem(PLANT_STYLE_KEY),
+      });
+    } catch {
+      return { ...ROOM_DEFAULTS };
+    }
+  }
+}
+
+async function saveRoomSetting(key, value) {
+  const storageKey = ROOM_SETTING_STORAGE_KEYS[key];
+  if (!storageKey) return;
+  try {
+    await getStorage().settings.set(storageKey, String(value));
+  } catch {
+    try {
+      window.localStorage?.setItem(storageKey, String(value));
+    } catch {
+      // ignore storage errors
+    }
+  }
+}
 
 async function boot() {
   const flags = parseDebug();
@@ -52,8 +99,11 @@ async function boot() {
   const camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.08, 60);
   const bus = createBus();
 
+  // Load persisted room preferences before constructing environment so boot never flashes a wrong theme
+  const initialRoom = await loadInitialRoomSettings();
+
   // Environment + jar are synchronous (only their textures load via the LoadingManager)
-  const environment = createEnvironment(scene, renderer, loadingManager);
+  const environment = createEnvironment(scene, renderer, loadingManager, initialRoom);
   const jar = createJar(loadingManager, { sillRestPos: environment.lidRestSpot });
   scene.add(jar.group);
 
@@ -62,11 +112,17 @@ async function boot() {
     createLighting(scene, renderer, loadingManager),
     createPhysicsWorld(),
   ]);
-  // Align lantern PointLight & lattice SpotLight.map accurately to the ceramic lantern core
-  lighting.setLanternPosition(environment.lanternLightPos);
+  // Apply saved window lighting & active lamp config before compileAsync/reveal
+  lighting.applyWindowPreset(getWindowPreset(initialRoom.windowTheme));
+  lighting.applyLampConfig(environment.getLampConfig());
 
   const notes = createNotes({ physics, scene, loadingManager });
-  const journal = createJournal({ dateKey: flags.dateKey, seed: flags.seed, bus });
+  const journal = createJournal({
+    dateKey: flags.dateKey,
+    seed: flags.seed,
+    seedYears: flags.seedYears,
+    bus,
+  });
   const post = createPostProcessing(renderer, scene, camera);
 
   // Single balanced-high quality (~15% lighter than max high; ?tier= kept for QA overrides)
@@ -97,6 +153,8 @@ async function boot() {
     lighting,
     root,
     canvas,
+    initialRoom,
+    saveRoomSetting,
     onShadowDirty: () => rendererCtrl.requestShadowUpdate(),
   });
   animation.dust?.setQuality?.(currentQuality);
@@ -411,6 +469,7 @@ async function boot() {
     camera,
     lighting,
     environment,
+    cupboard: environment.cupboard,
     jar,
     notes,
     physics,
@@ -419,6 +478,14 @@ async function boot() {
     animation,
     director: animation,
     applyQuality,
+    setWindowTheme: (id) => animation.setWindowTheme(id),
+    setLampStyle: (id) => animation.setLampStyle(id),
+    setPlantStyle: (id) => animation.setPlantStyle(id),
+    openCupboard: () => animation.openCupboard(),
+    closeCupboard: () => animation.closeCupboard(),
+    selectYear: (year) => animation.selectYear(year),
+    getActiveYear: () => animation.getActiveYear(),
+    getYears: () => animation.getYears(),
     invalidate: () => {
       animation.update(0.016);
       post.render(0.016);

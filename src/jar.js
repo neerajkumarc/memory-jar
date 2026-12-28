@@ -359,8 +359,9 @@ async function createKraftTagCanvas(year) {
   try {
     await document.fonts?.ready;
     await Promise.allSettled([
-      document.fonts.load('400 224px "Caveat"'),
-      document.fonts.load('400 140px "Caveat"'),
+      document.fonts.load('500 172px "Caveat"'),
+      document.fonts.load('400 172px "Caveat"'),
+      document.fonts.load('400 218px "Caveat"'),
     ]);
   } catch {
     // proceed if fonts unavailable
@@ -410,23 +411,32 @@ async function createKraftTagCanvas(year) {
   ctx.lineWidth = 22;
   ctx.strokeRect(0, 0, w, h);
 
-  // Soft warm charcoal-sepia cursive text matching the note handwriting font ("Caveat", weight 400)
+  // Soft warm charcoal-sepia cursive text matching the note handwriting font ("Caveat")
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#2f2720';
 
+  const yearLabel = String(year ?? '').trim();
+  if (yearLabel) {
+    ctx.globalAlpha = 0.88;
+    ctx.font = '500 172px "Caveat", cursive';
+    ctx.fillText(yearLabel, w * 0.5, h * 0.415, w * 0.68);
+    ctx.globalAlpha = 1.0;
+  }
+
   // "Memories"
-  ctx.font = '400 224px "Caveat", cursive';
-  ctx.fillText('Memories', w * 0.5, h * 0.52, w * 0.76);
+  ctx.font = '400 218px "Caveat", cursive';
+  ctx.fillText('Memories', w * 0.5, yearLabel ? h * 0.56 : h * 0.52, w * 0.78);
 
   // Slightly arched hand-drawn underline
+  const underY = yearLabel ? 0.685 : 0.65;
   ctx.strokeStyle = '#2f2720';
   ctx.lineWidth = 10;
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(w * 0.22, h * 0.65);
-  ctx.quadraticCurveTo(w * 0.50, h * 0.618, w * 0.78, h * 0.638);
+  ctx.moveTo(w * 0.22, h * underY);
+  ctx.quadraticCurveTo(w * 0.50, h * (underY - 0.032), w * 0.78, h * (underY - 0.012));
   ctx.stroke();
   ctx.restore();
 
@@ -809,22 +819,31 @@ export function createJar(loadingManager, opts = {}) {
   /** @type {THREE.CanvasTexture | null} */
   let tagTexture = null;
   let currentTagYear = initialYear;
+  let renderedTagYear = null;
+  let tagRenderSeq = 0;
 
-  async function updateTagYear(year) {
-    currentTagYear = year;
-    const canvas = await createKraftTagCanvas(year);
+  async function updateTagYear(year, force = false) {
+    const nextYear = year ?? new Date().getFullYear();
+    if (!force && tagTexture && String(nextYear) === String(renderedTagYear)) {
+      return;
+    }
+    currentTagYear = nextYear;
+    const seq = ++tagRenderSeq;
+    const canvas = await createKraftTagCanvas(nextYear);
+    if (seq !== tagRenderSeq) return;
     const nextTex = new THREE.CanvasTexture(canvas);
     nextTex.colorSpace = THREE.SRGBColorSpace;
     nextTex.anisotropy = 8;
     nextTex.needsUpdate = true;
     const prev = tagTexture;
     tagTexture = nextTex;
+    renderedTagYear = nextYear;
     tagFrontMat.map = nextTex;
     tagFrontMat.needsUpdate = true;
     prev?.dispose();
   }
   // Draw immediately on creation (fonts awaited inside)
-  const tagReadyPromise = updateTagYear(initialYear);
+  const tagReadyPromise = updateTagYear(initialYear, true);
 
   // ---- 5) Grounded Contact Shadow & Subtle Caustic ----
   const decals = createJarBaseDecals();

@@ -129,6 +129,43 @@ async function runUnitTests() {
     assert.deepEqual(b0, makeFakeJpeg(1));
   });
 
+  await test('room settings round-trip in v2 .zip and invalid IDs fall back to defaults', async () => {
+    const validSettings = {
+      windowTheme: 'rainy_twilight',
+      lampStyle: 'cloche',
+      plantStyle: 'sakura',
+    };
+    const zipValid = await buildBackupZip(sampleEntries, validSettings);
+    const parsedValid = await parseAndValidateBackup(zipValid);
+    assert.deepEqual(parsedValid.settings, validSettings);
+
+    const zipInvalid = await buildBackupZip(sampleEntries, {
+      windowTheme: 'nonexistent_theme',
+      lampStyle: 'broken_lamp',
+      plantStyle: 42,
+    });
+    const parsedInvalid = await parseAndValidateBackup(zipInvalid);
+    assert.deepEqual(parsedInvalid.settings, {
+      windowTheme: 'golden_hour',
+      lampStyle: 'lattice',
+      plantStyle: 'pothos',
+    });
+
+    const manifestWithBad = zipSync({
+      'data.json': strToU8(JSON.stringify({
+        schemaVersion: 2,
+        settings: { windowTheme: 'bad', lampStyle: null, plantStyle: 'unknown' },
+        entries: [],
+      })),
+    });
+    const parsedBad = await parseAndValidateBackup(manifestWithBad);
+    assert.deepEqual(parsedBad.settings, {
+      windowTheme: 'golden_hour',
+      lampStyle: 'lattice',
+      plantStyle: 'pothos',
+    });
+  });
+
   await test('legacy v1 .json import applies default placements when coordinates missing', async () => {
     const fakeDataUrl = 'data:image/jpeg;base64,' + Buffer.from(makeFakeJpeg(9)).toString('base64');
     const legacy = JSON.stringify({
@@ -327,6 +364,9 @@ async function runE2ETests() {
       const mj = window.__memoryJar;
       localStorage.setItem('memory-jar:muted', '1');
       localStorage.setItem('memory-jar:quality', 'high');
+      localStorage.setItem('memory-jar:windowTheme', 'autumn_maple');
+      localStorage.setItem('memory-jar:lampStyle', 'cloche');
+      localStorage.setItem('memory-jar:plantStyle', 'lavender');
 
       async function makeColorJpeg(hex, label) {
         const c = document.createElement('canvas');
@@ -409,6 +449,9 @@ async function runE2ETests() {
       // 6. Change settings before import to verify import restores them
       localStorage.setItem('memory-jar:muted', '0');
       localStorage.setItem('memory-jar:quality', 'low');
+      localStorage.setItem('memory-jar:windowTheme', 'golden_hour');
+      localStorage.setItem('memory-jar:lampStyle', 'lattice');
+      localStorage.setItem('memory-jar:plantStyle', 'pothos');
 
       // 7. Import backup into empty DB
       const inspectClean = await mj.journal.inspectBackupFile(zipFile);
@@ -426,6 +469,9 @@ async function runE2ETests() {
         importRes: { added: importRes.added, replaced: importRes.replaced, skipped: importRes.skipped },
         mutedAfter: localStorage.getItem('memory-jar:muted'),
         qualityAfter: localStorage.getItem('memory-jar:quality'),
+        windowThemeAfter: localStorage.getItem('memory-jar:windowTheme'),
+        lampStyleAfter: localStorage.getItem('memory-jar:lampStyle'),
+        plantStyleAfter: localStorage.getItem('memory-jar:plantStyle'),
         afterEntry: e ? {
           id: e.id,
           dateKey: e.dateKey,
@@ -448,6 +494,9 @@ async function runE2ETests() {
       assert.deepEqual(roundTrip.importRes, { added: 1, replaced: 0, skipped: 0 });
       assert.equal(roundTrip.mutedAfter, '1');
       assert.equal(roundTrip.qualityAfter, 'high');
+      assert.equal(roundTrip.windowThemeAfter, 'autumn_maple');
+      assert.equal(roundTrip.lampStyleAfter, 'cloche');
+      assert.equal(roundTrip.plantStyleAfter, 'lavender');
       assert.deepEqual(roundTrip.afterEntry, beforeData);
     });
 

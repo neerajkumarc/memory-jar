@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createLamp } from './env/lamps.js';
+import { createPlant } from './env/plants.js';
+import { createCupboard } from './env/cupboard.js';
+import { getWindowPreset, ROOM_DEFAULTS } from './core/roomPresets.js';
 
 /** Merge positioned/rotated BufferGeometries sharing one material into a single draw call. */
 function mergeStaticGeos(geos) {
@@ -319,37 +322,111 @@ function createLanternLatticeTextures(maxAniso) {
   return tex;
 }
 
-/** Fine horizontal page-edge striations for stacked cream hardcover books */
+/** Smooth high-resolution cream paper-edge texture (zero harsh horizontal banding!) */
 function createBookPagesTexture(maxAniso) {
-  const w = 256;
-  const h = 128;
+  const w = 512;
+  const h = 256;
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
   const ctx = c.getContext('2d');
   const rng = mulberry32(6619);
 
-  ctx.fillStyle = '#e7dfd1';
+  // Warm soft antique cream paper base
+  ctx.fillStyle = '#ece4d5';
   ctx.fillRect(0, 0, w, h);
-  for (let y = 0; y < h; y += 2) {
-    const shade = 202 + Math.floor(rng() * 38);
-    ctx.fillStyle = `rgb(${shade},${shade - 8},${shade - 20})`;
+
+  // Delicate feathered micro-sheet layers (subtle ±7 tint variation, never harsh dark stripes!)
+  for (let y = 0; y < h; y++) {
+    const wave = Math.sin(y * 0.42) * 3.5 + Math.sin(y * 1.15) * 2.0;
+    const jit = (rng() - 0.5) * 6.5;
+    const delta = Math.round(wave + jit);
+    const r = Math.max(210, Math.min(248, 236 + delta));
+    const g = Math.max(200, Math.min(240, 227 + delta));
+    const b = Math.max(182, Math.min(226, 211 + delta));
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
     ctx.fillRect(0, y, w, 1);
   }
-  // Subtle cream gutter shadow top and bottom
+
+  // Subtle organic horizontal paper-deckle brightness shifts (adds depth across the width)
+  for (let i = 0; i < 65; i++) {
+    const x = rng() * w;
+    const y = rng() * h;
+    const rw = 40 + rng() * 140;
+    const rh = 3 + rng() * 10;
+    const lighter = rng() > 0.45;
+    ctx.fillStyle = lighter ? 'rgba(255, 250, 240, 0.14)' : 'rgba(148, 128, 102, 0.06)';
+    ctx.fillRect(x, y, rw, rh);
+  }
+
+  // Soft realistic overhang shadow from top & bottom hardcover boards
   const g = ctx.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0, 'rgba(92,76,58,0.28)');
-  g.addColorStop(0.12, 'rgba(0,0,0,0)');
-  g.addColorStop(0.88, 'rgba(0,0,0,0)');
-  g.addColorStop(1, 'rgba(92,76,58,0.24)');
+  g.addColorStop(0.0, 'rgba(72, 56, 38, 0.34)');
+  g.addColorStop(0.10, 'rgba(84, 66, 46, 0.10)');
+  g.addColorStop(0.22, 'rgba(0, 0, 0, 0)');
+  g.addColorStop(0.84, 'rgba(0, 0, 0, 0)');
+  g.addColorStop(0.95, 'rgba(84, 66, 46, 0.10)');
+  g.addColorStop(1.0, 'rgba(72, 56, 38, 0.24)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.anisotropy = maxAniso;
   return tex;
+}
+
+/** Tactile woven book-cloth linen texture + matching subtle bump/roughness */
+function createBookClothTextures(baseHex, seed, maxAniso) {
+  const size = 256;
+  const rng = mulberry32(seed);
+  const col = document.createElement('canvas');
+  col.width = size;
+  col.height = size;
+  const cCtx = col.getContext('2d');
+
+  const bump = document.createElement('canvas');
+  bump.width = size;
+  bump.height = size;
+  const bCtx = bump.getContext('2d');
+
+  cCtx.fillStyle = baseHex;
+  cCtx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, size, size);
+
+  // Fine cross-woven bookbinder's linen threads
+  for (let i = 0; i < size; i += 2) {
+    const alpha = 0.045 + rng() * 0.045;
+    cCtx.fillStyle = i % 4 === 0 ? `rgba(255, 250, 240, ${alpha})` : `rgba(88, 70, 50, ${alpha * 0.9})`;
+    cCtx.fillRect(0, i, size, 1);
+    cCtx.fillRect(i, 0, 1, size);
+
+    const bv = i % 4 === 0 ? 152 : 108;
+    bCtx.fillStyle = `rgba(${bv},${bv},${bv},0.35)`;
+    bCtx.fillRect(0, i, size, 1);
+    bCtx.fillRect(i, 0, 1, size);
+  }
+
+  // Subtle natural cloth tonal mottling
+  for (let i = 0; i < 40; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const r = 18 + rng() * 48;
+    const mg = cCtx.createRadialGradient(x, y, 0, x, y, r);
+    mg.addColorStop(0, rng() > 0.5 ? 'rgba(255,250,242,0.06)' : 'rgba(92,74,56,0.05)');
+    mg.addColorStop(1, 'rgba(0,0,0,0)');
+    cCtx.fillStyle = mg;
+    cCtx.fillRect(0, 0, size, size);
+  }
+
+  const map = cfgTex(new THREE.CanvasTexture(col), 2.5, 2.5, maxAniso, true);
+  const bumpMap = cfgTex(new THREE.CanvasTexture(bump), 2.5, 2.5, maxAniso, false);
+  return { map, bumpMap };
 }
 
 /** Sharpened cedar wood grain texture for the yellow pencil */
@@ -657,14 +734,21 @@ function createYellowPencilProp(shadowTex) {
  * @param {THREE.Scene} scene
  * @param {THREE.WebGLRenderer} renderer
  * @param {THREE.LoadingManager} [loadingManager]
+ * @param {{ windowTheme?: string, lampStyle?: string, plantStyle?: string }} [initialRoom]
  */
-export function createEnvironment(scene, renderer, loadingManager) {
+export function createEnvironment(scene, renderer, loadingManager, initialRoom = {}) {
   const group = new THREE.Group();
   group.name = 'windowsillEnvironment';
 
   const maxAniso = renderer?.capabilities?.getMaxAnisotropy?.() ?? 4;
   const loader = new THREE.TextureLoader(loadingManager);
+  const swapLoader = new THREE.TextureLoader();
   const uWindTime = { value: 0 };
+
+  const initialWindowPreset = getWindowPreset(initialRoom.windowTheme ?? ROOM_DEFAULTS.windowTheme);
+  let currentWindowThemeId = initialWindowPreset.id;
+  let windowThemeReqId = 0;
+  let disposed = false;
 
   const shadowTex = createContactShadowTex();
   const plaster = createPlasterTextures(maxAniso);
@@ -675,10 +759,13 @@ export function createEnvironment(scene, renderer, loadingManager) {
   const oakRough = cfgTex(loader.load('/assets/wood/light_oak_rough_1k.jpg'), 2.2, 4.6, maxAniso, false, Math.PI / 2);
   const oakAo = cfgTex(loader.load('/assets/wood/light_oak_ao_1k.jpg'), 2.2, 4.6, maxAniso, false, Math.PI / 2);
 
-  // Outdoor golden-hour window plate (2.5D parallax layer)
-  const outdoorTex = loader.load('/assets/env/outdoor_golden_hour.jpg');
-  outdoorTex.colorSpace = THREE.SRGBColorSpace;
-  outdoorTex.anisotropy = maxAniso;
+  // Outdoor window plate texture cache (boot texture loads through LoadingManager)
+  /** @type {Map<string, THREE.Texture>} */
+  const windowTexCache = new Map();
+  const initialOutdoorTex = loader.load(initialWindowPreset.image);
+  initialOutdoorTex.colorSpace = THREE.SRGBColorSpace;
+  initialOutdoorTex.anisotropy = maxAniso;
+  windowTexCache.set(initialWindowPreset.id, initialOutdoorTex);
 
   // ---- 1) Light Oak Windowsill Desk (top strictly at y = 0) ----
   const deskW = 14.0;
@@ -712,7 +799,7 @@ export function createEnvironment(scene, renderer, loadingManager) {
   desk.castShadow = true;
   group.add(desk);
 
-  // Under-desk oak apron / drawer face + thin vertical seam + matte black knob
+  // Under-desk oak apron split around the open cupboard bay (x in [-2.30, +2.30], y in [-2.60, -0.25])
   const drawerDiff = cfgTex(oakDiff.clone(), 2.0, 1.5, maxAniso, true, 0);
   drawerDiff.needsUpdate = true;
   const drawerMat = new THREE.MeshStandardMaterial({
@@ -724,29 +811,28 @@ export function createEnvironment(scene, renderer, loadingManager) {
     metalness: 0.0,
   });
   const apronZ = deskFrontZ - 0.14;
-  const apron = new THREE.Mesh(new THREE.BoxGeometry(deskW, 2.2, 0.18), drawerMat);
-  apron.name = 'deskApron';
-  apron.position.set(0, -deskT - 1.1, apronZ);
-  apron.receiveShadow = true;
-  group.add(apron);
+  const bayHalfW = 2.30;
+  const apronH = 2.36; // y = -0.24 down to -2.60
+  const apronY = -deskT - apronH / 2;
+  const wingW = (deskW - bayHalfW * 2) / 2; // 4.70 each wing
+  const leftApron = new THREE.Mesh(new THREE.BoxGeometry(wingW, apronH, 0.18), drawerMat);
+  leftApron.name = 'deskApronLeft';
+  leftApron.position.set(-(bayHalfW + wingW / 2), apronY, apronZ);
+  leftApron.receiveShadow = true;
+  const rightApron = new THREE.Mesh(new THREE.BoxGeometry(wingW, apronH, 0.18), drawerMat);
+  rightApron.name = 'deskApronRight';
+  rightApron.position.set(bayHalfW + wingW / 2, apronY, apronZ);
+  rightApron.receiveShadow = true;
+  group.add(leftApron, rightApron);
 
-  // Recessed drawer face panel on right front (merged into 1 draw call)
+  // Clean horizontal desk seams matching left and right apron wings (no geometry through cupboard bay)
   const seamMat = new THREE.MeshStandardMaterial({ color: 0x5c4632, roughness: 0.9 });
-  const leftSeamGeo = new THREE.BoxGeometry(0.022, 1.85, 0.03);
-  leftSeamGeo.translate(0.38, -deskT - 0.92, apronZ + 0.09);
-  const topSeamGeo = new THREE.BoxGeometry(deskW, 0.024, 0.03);
-  topSeamGeo.translate(0, -deskT - 0.015, apronZ + 0.09);
-  const drawerSeams = new THREE.Mesh(mergeStaticGeos([leftSeamGeo, topSeamGeo]), seamMat);
+  const leftSeamGeo = new THREE.BoxGeometry(wingW, 0.024, 0.03);
+  leftSeamGeo.translate(-(bayHalfW + wingW / 2), -deskT - 0.015, apronZ + 0.09);
+  const rightSeamGeo = new THREE.BoxGeometry(wingW, 0.024, 0.03);
+  rightSeamGeo.translate(bayHalfW + wingW / 2, -deskT - 0.015, apronZ + 0.09);
+  const drawerSeams = new THREE.Mesh(mergeStaticGeos([leftSeamGeo, rightSeamGeo]), seamMat);
   group.add(drawerSeams);
-
-  // Small matte-black drawer knob/handle peeking at lower right
-  const knobGeo = new RoundedBoxGeometry(0.11, 0.16, 0.09, 2, 0.02);
-  const knobMat = new THREE.MeshStandardMaterial({ color: 0x201f1e, roughness: 0.42, metalness: 0.35 });
-  const knob = new THREE.Mesh(knobGeo, knobMat);
-  knob.name = 'drawerKnob';
-  knob.position.set(0.82, -deskT - 0.44, apronZ + 0.13);
-  knob.castShadow = true;
-  group.add(knob);
 
   // ---- 2) Recessed White Window Frame + Right Cream Plaster Wall ----
   const wallZ = -1.78;
@@ -821,20 +907,24 @@ export function createEnvironment(scene, renderer, loadingManager) {
   const outdoorGroup = new THREE.Group();
   outdoorGroup.name = 'outdoorParallaxLayers';
 
-  // Far warm blue-to-peach sky gradient plane
+  // Far sky gradient plane (redrawn dynamically when switching window theme)
   const skyCanvas = document.createElement('canvas');
   skyCanvas.width = 64;
   skyCanvas.height = 256;
   const sCtx = skyCanvas.getContext('2d');
-  const sg = sCtx.createLinearGradient(0, 0, 0, 256);
-  sg.addColorStop(0.0, '#c8d6e6');
-  sg.addColorStop(0.42, '#f0dfd1');
-  sg.addColorStop(0.75, '#f6cca5');
-  sg.addColorStop(1.0, '#e8b992');
-  sCtx.fillStyle = sg;
-  sCtx.fillRect(0, 0, 64, 256);
   const skyTex = new THREE.CanvasTexture(skyCanvas);
   skyTex.colorSpace = THREE.SRGBColorSpace;
+  function paintSky(stops) {
+    const sg = sCtx.createLinearGradient(0, 0, 0, 256);
+    sg.addColorStop(0.0, stops[0]);
+    sg.addColorStop(0.42, stops[1]);
+    sg.addColorStop(0.75, stops[2]);
+    sg.addColorStop(1.0, stops[3]);
+    sCtx.fillStyle = sg;
+    sCtx.fillRect(0, 0, 64, 256);
+    skyTex.needsUpdate = true;
+  }
+  paintSky(initialWindowPreset.skyStops);
   const skyPlane = new THREE.Mesh(
     new THREE.PlaneGeometry(24, 14),
     new THREE.MeshBasicMaterial({ map: skyTex }),
@@ -842,11 +932,11 @@ export function createEnvironment(scene, renderer, loadingManager) {
   skyPlane.position.set(-2.5, 2.5, -7.2);
   outdoorGroup.add(skyPlane);
 
-  // Main photographic plate (bare branches, soft rooftops, pale blue -> peach golden hour)
+  // Main photographic plate (2.5D parallax window view)
   const plateGeo = new THREE.PlaneGeometry(13.8, 7.75);
   const plateMat = new THREE.MeshBasicMaterial({
-    map: outdoorTex,
-    color: new THREE.Color(0xfff6ec),
+    map: initialOutdoorTex,
+    color: new THREE.Color(initialWindowPreset.plateTint),
   });
   const outdoorPlate = new THREE.Mesh(plateGeo, plateMat);
   outdoorPlate.name = 'outdoorGoldenHourPlate';
@@ -855,186 +945,168 @@ export function createEnvironment(scene, renderer, loadingManager) {
 
   group.add(outdoorGroup);
 
-  // ---- 4) Left Trailing Pothos Plant in Speckled White Ceramic Pot ----
-  const pothosGroup = new THREE.Group();
-  pothosGroup.name = 'pothosPlantLeft';
+  function setWindowTheme(id) {
+    const preset = getWindowPreset(id);
+    currentWindowThemeId = preset.id;
+    const reqId = ++windowThemeReqId;
+    paintSky(preset.skyStops);
+    plateMat.color.setHex(preset.plateTint);
 
-  const potTex = createSpeckledPotTextures(maxAniso);
-  const potProfile = [
-    new THREE.Vector2(0.0, 0.0),
-    new THREE.Vector2(0.42, 0.0),
-    new THREE.Vector2(0.49, 0.08),
-    new THREE.Vector2(0.58, 0.62),
-    new THREE.Vector2(0.62, 1.05),
-    new THREE.Vector2(0.63, 1.15),
-    new THREE.Vector2(0.59, 1.18),
-    new THREE.Vector2(0.54, 1.12),
-    new THREE.Vector2(0.50, 0.92),
-    new THREE.Vector2(0.0, 0.92),
-  ];
-  const potGeo = new THREE.LatheGeometry(potProfile, 48);
-  const potMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: potTex.colorMap,
-    roughnessMap: potTex.roughnessMap,
-    roughness: 0.86,
-    metalness: 0.0,
-  });
-  const pot = new THREE.Mesh(potGeo, potMat);
-  pot.castShadow = true;
-  pot.receiveShadow = true;
-  pothosGroup.add(pot);
+    const cached = windowTexCache.get(preset.id);
+    if (cached) {
+      plateMat.map = cached;
+      plateMat.needsUpdate = true;
+      return preset;
+    }
 
-  // Dark textured potting soil disk
-  const soil = new THREE.Mesh(
-    new THREE.CircleGeometry(0.52, 32),
-    new THREE.MeshStandardMaterial({ color: 0x3b2d22, roughness: 0.98 }),
-  );
-  soil.rotation.x = -Math.PI / 2;
-  soil.position.y = 1.02;
-  pothosGroup.add(soil);
-
-  // Real CC0 Poly Haven potted_plant_02 foliage (photographic heart-shaped veined leaves!)
-  // We keep our speckled white ceramic pot (hiding only the GLTF's terracotta pot).
-  const gltfLoader = new GLTFLoader(loadingManager);
-  const foliageRoot = new THREE.Group();
-  foliageRoot.name = 'polyhavenPlantFoliage';
-  pothosGroup.add(foliageRoot);
-
-  const hangGroup = new THREE.Group();
-  hangGroup.name = 'hangingLeavesRight';
-  hangGroup.visible = (window.innerWidth / Math.max(1, window.innerHeight)) >= 0.85;
-  group.add(hangGroup);
-
-  /** @type {THREE.Object3D[]} */
-  const animatedLeafGroups = [];
-
-  gltfLoader.load(
-    '/assets/models/potted_plant_02/potted_plant_02_1k.gltf',
-    (gltf) => {
-      let leavesMesh = null;
-      gltf.scene.traverse((child) => {
-        if (child.name === 'potted_plant_02_pot' || child.name === 'potted_plant_02_dirt') {
-          child.visible = false;
+    swapLoader.load(
+      preset.image,
+      (tex) => {
+        if (disposed) {
+          tex.dispose();
+          return;
         }
-        if (child.name === 'potted_plant_02_leaves') {
-          leavesMesh = child;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = maxAniso;
+        windowTexCache.set(preset.id, tex);
+        if (reqId === windowThemeReqId) {
+          plateMat.map = tex;
+          plateMat.needsUpdate = true;
         }
-        if (child.isMesh) {
-          child.castShadow = true;
-          child.receiveShadow = true;
-          const mats = Array.isArray(child.material) ? child.material : [child.material];
-          for (const m of mats) {
-            if (!m) continue;
-            if (m.name?.includes('leaves')) {
-              m.side = THREE.DoubleSide;
-              m.roughness = Math.max(0.42, m.roughness ?? 0.5);
-              if (m.map) m.map.anisotropy = maxAniso;
-              if (m.normalMap) m.normalMap.anisotropy = maxAniso;
-              m.onBeforeCompile = (shader) => {
-                shader.uniforms.uWindTime = uWindTime;
-                shader.vertexShader = shader.vertexShader
-                  .replace(
-                    '#include <common>',
-                    `#include <common>
-                     uniform float uWindTime;`,
-                  )
-                  .replace(
-                    '#include <begin_vertex>',
-                    `#include <begin_vertex>
-                     float hWeight = smoothstep(0.02, 0.48, position.y);
-                     float phase = position.x * 5.2 + position.z * 4.8 + position.y * 2.5;
-                     transformed.x += sin(uWindTime * 1.1 + phase) * 0.011 * hWeight;
-                     transformed.z += cos(uWindTime * 0.9 + phase * 1.2) * 0.008 * hWeight;`,
-                  );
-              };
-              m.customProgramCacheKey = () => 'ph-plant-wind-v1';
-              m.needsUpdate = true;
-            }
-          }
-        }
-      });
+      },
+      undefined,
+      (err) => {
+        console.warn('[environment] Failed to load window theme texture:', preset.image, err);
+      },
+    );
+    return preset;
+  }
 
-      if (leavesMesh) {
-        // Clone & seat real Poly Haven foliage cleanly above the speckled ceramic pot rim (zero clipping!)
-        const mainPlant = leavesMesh.clone(true);
-        mainPlant.position.set(0.06, 1.12, -0.02);
-        mainPlant.rotation.set(0, Math.PI * 0.62, 0);
-        mainPlant.scale.setScalar(2.35);
-        foliageRoot.add(mainPlant);
-        animatedLeafGroups.push(mainPlant);
+  // ---- 4) Left Windowsill Plant (swappable via src/env/plants.js) ----
+  let hangingVisible = (window.innerWidth / Math.max(1, window.innerHeight)) >= 0.85;
+  /** @type {any} */
+  let currentPlant = null;
 
-        // Subtle second frond rotated opposite for lush fullness above the rim
-        const sidePlant = leavesMesh.clone(true);
-        sidePlant.position.set(-0.04, 1.10, 0.04);
-        sidePlant.rotation.set(0.06, -Math.PI * 0.35, 0.04);
-        sidePlant.scale.setScalar(1.85);
-        foliageRoot.add(sidePlant);
-        animatedLeafGroups.push(sidePlant);
-
-        // Real leaf cluster accent hanging cleanly in upper-right corner
-        const hangClone = leavesMesh.clone(true);
-        hangClone.position.set(1.92, 2.96, -0.35);
-        hangClone.rotation.set(Math.PI * 0.92, 0.45, -0.38);
-        hangClone.scale.setScalar(1.72);
-        hangGroup.add(hangClone);
-        animatedLeafGroups.push(hangClone);
-      }
-      // Note: skip GLTF's offset dirt mesh (our pot's fitted soil disk already sits cleanly at y = 1.02).
-    },
-    undefined,
-    (err) => {
-      console.error('[environment] Failed to load potted_plant_02 GLTF:', err);
-    },
-  );
-
-  pothosGroup.position.set(-1.68, 0, -0.32);
-  group.add(pothosGroup);
-
-  // Baked contact shadow under pot
+  // Baked contact shadow under plant pot (scaled dynamically to each plant's footprint)
   const potShadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.55, 1.45),
+    new THREE.PlaneGeometry(1, 1),
     new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.72, depthWrite: false }),
   );
   potShadow.rotation.x = -Math.PI / 2;
   potShadow.position.set(-1.58, 0.002, -0.26);
   group.add(potShadow);
 
-  // ---- 5) Right: Two Cream Hardcover Books + Glowing Ceramic Lattice Lantern ----
+  function setPlantStyle(id, { force = false } = {}) {
+    if (!force && currentPlant && currentPlant.id === id) return currentPlant.id;
+    if (currentPlant) {
+      currentPlant.hangGroup?.removeFromParent?.();
+      currentPlant.group?.removeFromParent?.();
+      currentPlant.dispose?.();
+      currentPlant = null;
+    }
+    const plant = createPlant(id, {
+      maxAniso,
+      loadingManager,
+      uWindTime,
+      showHanging: hangingVisible,
+    });
+    plant.group.position.set(-1.68, 0, -0.32);
+    group.add(plant.group);
+    if (plant.hangGroup) {
+      group.add(plant.hangGroup);
+      plant.setHangingVisible?.(hangingVisible);
+    }
+    const sx = plant.shadowScale?.x ?? 1.55;
+    const sz = plant.shadowScale?.z ?? 1.45;
+    potShadow.scale.set(sx, sz, 1);
+    currentPlant = plant;
+    return plant.id;
+  }
+  setPlantStyle(initialRoom.plantStyle ?? ROOM_DEFAULTS.plantStyle, { force: true });
+
+  // ---- 5) Right: Two Linen Hardcover Coffee-Table Books + Cozy Desk Lamp ----
   const booksGroup = new THREE.Group();
   booksGroup.name = 'stackedBooks';
 
   const pagesTex = createBookPagesTexture(maxAniso);
-  const coverMatBottom = new THREE.MeshStandardMaterial({ color: 0xd9d1c4, roughness: 0.84 });
-  const coverMatTop = new THREE.MeshStandardMaterial({ color: 0xe6dfd3, roughness: 0.80 });
-  const pagesMat = new THREE.MeshStandardMaterial({ color: 0xd6cab6, map: pagesTex, roughness: 0.92 });
+  const clothBottom = createBookClothTextures('#d7cbb8', 7011, maxAniso);
+  const clothTop = createBookClothTextures('#eae2d3', 7022, maxAniso);
 
-  const makeBook = (bw, bh, bd, coverMat) => {
+  const coverMatBottom = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: clothBottom.map,
+    bumpMap: clothBottom.bumpMap,
+    bumpScale: 0.004,
+    roughness: 0.90,
+    metalness: 0.0,
+  });
+  const coverMatTop = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: clothTop.map,
+    bumpMap: clothTop.bumpMap,
+    bumpScale: 0.004,
+    roughness: 0.88,
+    metalness: 0.0,
+  });
+  const pagesMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: pagesTex,
+    roughness: 0.95,
+    metalness: 0.0,
+  });
+  const ribbonMat = new THREE.MeshStandardMaterial({
+    color: 0x9aa494,
+    roughness: 0.78,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+  });
+
+  const makeBook = (bw, bh, bd, coverMat, addRibbon = false) => {
     const b = new THREE.Group();
     const coverT = 0.024;
-    const topGeo = new RoundedBoxGeometry(bw, coverT, bd, 2, 0.006);
+    const topGeo = new RoundedBoxGeometry(bw, coverT, bd, 3, 0.007);
     topGeo.translate(0, bh - coverT / 2, 0);
-    const botGeo = new RoundedBoxGeometry(bw, coverT, bd, 2, 0.006);
+    const botGeo = new RoundedBoxGeometry(bw, coverT, bd, 3, 0.007);
     botGeo.translate(0, coverT / 2, 0);
-    const spineGeo = new RoundedBoxGeometry(bw, bh, coverT * 1.4, 2, 0.008);
-    spineGeo.translate(0, bh / 2, -bd / 2 + coverT * 0.6);
+    const spineGeo = new RoundedBoxGeometry(bw, bh, coverT * 1.6, 3, 0.011);
+    spineGeo.translate(0, bh / 2, -bd / 2 + coverT * 0.65);
     const cover = new THREE.Mesh(mergeStaticGeos([botGeo, topGeo, spineGeo]), coverMat);
     cover.castShadow = true;
     cover.receiveShadow = true;
-    // Slightly inset page block visible on front & sides
-    const pages = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.04, bh - coverT * 1.85, bd - 0.05), pagesMat);
-    pages.position.set(0, bh / 2, 0.015);
+
+    // Slightly inset smooth cream page block
+    const pagesW = bw - 0.055;
+    const pagesH = bh - coverT * 1.92;
+    const pagesD = bd - 0.065;
+    const pages = new THREE.Mesh(new RoundedBoxGeometry(pagesW, pagesH, pagesD, 2, 0.005), pagesMat);
+    pages.position.set(0.004, bh / 2, 0.018);
+    pages.castShadow = true;
     pages.receiveShadow = true;
     b.add(cover, pages);
+
+    // Subtle woven sage-linen bookmark ribbon peeking gently out of the front edge
+    if (addRibbon) {
+      const rCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(bw * 0.24, bh * 0.44, pagesD * 0.48),
+        new THREE.Vector3(bw * 0.25, bh * 0.34, bd * 0.51),
+        new THREE.Vector3(bw * 0.26, 0.08, bd * 0.545),
+        new THREE.Vector3(bw * 0.27, 0.012, bd * 0.56),
+      ]);
+      const rGeo = new THREE.TubeGeometry(rCurve, 14, 0.014, 4, false);
+      rGeo.scale(1.6, 1.0, 0.35);
+      const ribbon = new THREE.Mesh(rGeo, ribbonMat);
+      ribbon.castShadow = true;
+      b.add(ribbon);
+    }
     return b;
   };
 
-  const bottomBook = makeBook(1.48, 0.21, 1.08, coverMatBottom);
+  const bottomBook = makeBook(1.48, 0.21, 1.08, coverMatBottom, false);
   bottomBook.position.set(0, 0, 0);
   bottomBook.rotation.y = -0.18;
   booksGroup.add(bottomBook);
 
-  const topBook = makeBook(1.30, 0.19, 0.98, coverMatTop);
+  const topBook = makeBook(1.30, 0.19, 0.98, coverMatTop, true);
   topBook.position.set(-0.04, 0.21, -0.02);
   topBook.rotation.y = -0.08;
   booksGroup.add(topBook);
@@ -1058,82 +1130,64 @@ export function createEnvironment(scene, renderer, loadingManager) {
   );
   booksShadow.rotation.x = -Math.PI / 2;
   booksShadow.position.set(booksPos.x + 0.08, 0.002, booksPos.z + 0.04);
-  booksShadow.rotation.y = -0.15;
+  booksShadow.rotation.z = -0.15;
   group.add(booksShadow);
 
-  // Glowing white ceramic lattice lantern sitting squarely on top book (y = 0.40)
-  const lanternGroup = new THREE.Group();
-  lanternGroup.name = 'ceramicLatticeLantern';
-
-  const latticeTex = createLanternLatticeTextures(maxAniso);
-  const lanternProfile = [
-    new THREE.Vector2(0.28, 0.0),
-    new THREE.Vector2(0.36, 0.08),
-    new THREE.Vector2(0.45, 0.28),
-    new THREE.Vector2(0.48, 0.50),
-    new THREE.Vector2(0.44, 0.74),
-    new THREE.Vector2(0.35, 0.92),
-    new THREE.Vector2(0.25, 0.98),
-  ];
-  const lanternBodyGeo = new THREE.LatheGeometry(lanternProfile, 56);
-  const lanternBodyMat = new THREE.MeshStandardMaterial({
-    color: 0xd8d0c4,
-    map: latticeTex,
-    alphaTest: 0.5,
-    roughness: 0.62,
-    metalness: 0.0,
-    side: THREE.DoubleSide,
-    emissive: new THREE.Color(0xffd28a),
-    emissiveIntensity: 0.03,
-  });
-  const lanternBody = new THREE.Mesh(lanternBodyGeo, lanternBodyMat);
-  lanternBody.castShadow = true;
-  lanternBody.receiveShadow = true;
-  lanternGroup.add(lanternBody);
-
-  // Solid ceramic foot ring & rolled top collar
-  const solidCeramicMat = new THREE.MeshStandardMaterial({
-    color: 0xe2dbd0,
-    roughness: 0.58,
-    metalness: 0.0,
-  });
-  const baseRingGeo = new THREE.CylinderGeometry(0.32, 0.30, 0.055, 36);
-  baseRingGeo.translate(0, 0.025, 0);
-  const topRingGeo = new THREE.TorusGeometry(0.245, 0.032, 12, 36);
-  topRingGeo.rotateX(Math.PI / 2);
-  topRingGeo.translate(0, 0.985, 0);
-  const lanternRings = new THREE.Mesh(mergeStaticGeos([baseRingGeo, topRingGeo]), solidCeramicMat);
-  lanternRings.castShadow = true;
-  lanternGroup.add(lanternRings);
-
-  // Warm glowing inner candle core (rich amber-gold HDR glow shining through pierced petal cutouts!)
-  const glowCoreMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(2.6, 1.75, 0.72),
-    toneMapped: true,
-  });
-  const glowCore = new THREE.Mesh(new THREE.SphereGeometry(0.27, 24, 18), glowCoreMat);
-  glowCore.position.y = 0.46;
-  lanternGroup.add(glowCore);
-
-  // Soft amber inner diffuser cylinder backing every lattice hole with warm candle light
-  const diffuserMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(1.38, 0.88, 0.34),
-  });
-  const diffuser = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.24, 0.62, 24), diffuserMat);
-  diffuser.position.y = 0.42;
-  lanternGroup.add(diffuser);
-
-  const lanternWorldPos = new THREE.Vector3(booksPos.x + 0.05, 0.40, booksPos.z - 0.02);
-  lanternGroup.position.copy(lanternWorldPos);
-  group.add(lanternGroup);
+  // Dynamic cozy desk lamp sitting squarely on top book (y = 0.40)
+  const booksTopY = 0.40;
+  const lanternWorldPos = new THREE.Vector3(booksPos.x + 0.05, booksTopY, booksPos.z - 0.02);
+  const lanternLightPos = new THREE.Vector3(lanternWorldPos.x, lanternWorldPos.y + 0.46, lanternWorldPos.z);
 
   const lanternShadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.95, 0.95),
+    new THREE.PlaneGeometry(1, 1),
     new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.45, depthWrite: false }),
   );
   lanternShadow.rotation.x = -Math.PI / 2;
-  lanternShadow.position.set(lanternWorldPos.x, 0.402, lanternWorldPos.z);
+  lanternShadow.position.set(lanternWorldPos.x, booksTopY + 0.002, lanternWorldPos.z);
   group.add(lanternShadow);
+
+  /** @type {any} */
+  let currentLamp = null;
+
+  function getLampConfig() {
+    if (!currentLamp) return null;
+    return {
+      id: currentLamp.id,
+      lightOffset: currentLamp.lightOffset,
+      lightColor: currentLamp.lightColor,
+      pointIntensity: currentLamp.pointIntensity,
+      spotIntensity: currentLamp.spotIntensity,
+      spotColor: currentLamp.spotColor,
+      useLatticeMap: currentLamp.useLatticeMap,
+      glowScale: currentLamp.glowScale,
+      shadowScale: currentLamp.shadowScale,
+      booksPos,
+      booksTopY,
+      worldLightPos: lanternLightPos.clone(),
+    };
+  }
+
+  function setLampStyle(id, { force = false } = {}) {
+    if (!force && currentLamp && currentLamp.id === id) return getLampConfig();
+    if (currentLamp) {
+      currentLamp.group?.removeFromParent?.();
+      currentLamp.dispose?.();
+      currentLamp = null;
+    }
+    const lamp = createLamp(id, { maxAniso, shadowTex, booksTopY });
+    lamp.group.position.copy(lanternWorldPos);
+    group.add(lamp.group);
+    const shScale = lamp.shadowScale ?? 0.95;
+    lanternShadow.scale.set(shScale, shScale, 1);
+    lanternLightPos.set(
+      lanternWorldPos.x + (lamp.lightOffset?.x ?? 0),
+      lanternWorldPos.y + (lamp.lightOffset?.y ?? 0.46),
+      lanternWorldPos.z + (lamp.lightOffset?.z ?? 0),
+    );
+    currentLamp = lamp;
+    return getLampConfig();
+  }
+  setLampStyle(initialRoom.lampStyle ?? ROOM_DEFAULTS.lampStyle, { force: true });
 
   // ---- 6) Sill Props: Extra Cream Paper Sheet & Yellow Pencil (active A5 sheet managed by animation.js) ----
   const extraPaperTex = createPastelNoteTexture('#f4ecdd', 404);
@@ -1171,52 +1225,57 @@ export function createEnvironment(scene, renderer, loadingManager) {
 
   scene.add(group);
 
-  // Lantern core world center helper for Lighting SpotLight/PointLight alignment
-  const lanternLightPos = new THREE.Vector3(lanternWorldPos.x, lanternWorldPos.y + 0.46, lanternWorldPos.z);
+  // Under-desk yearly archive cupboard with hinged doors & rolling turntable
+  const cupboard = createCupboard(scene, renderer, {
+    maxAniso,
+    oakTextures: { diff: oakDiff, nor: oakNor, rough: oakRough },
+  });
 
-  // Parallax & wind update
+  // Parallax, lamp/plant animation & wind update
   let elapsed = 0;
   function update(dt, pointerX = 0, pointerY = 0, flicker = 1.0, reducedMotion = false) {
     if (!reducedMotion && dt) {
       elapsed += dt;
       uWindTime.value = elapsed;
-      // Subtle 2.5D parallax on outdoor golden-hour window plate
+      // Subtle 2.5D parallax on outdoor window plate
       outdoorPlate.position.x = -1.6 - pointerX * 0.22;
       outdoorPlate.position.y = 1.95 - pointerY * 0.14;
     }
-    // Sync glowing core intensity to lantern flicker (fades cleanly to dark inside when turned off!)
-    const lampOn = flicker > 0.01;
-    glowCore.visible = lampOn;
-    diffuser.visible = lampOn;
-    if (lampOn) {
-      glowCoreMat.color.setRGB(2.6 * flicker, 1.72 * flicker, 0.72 * flicker);
-      diffuserMat.color.setRGB(1.38 * flicker, 0.88 * flicker, 0.34 * flicker);
-    }
-    lanternBodyMat.emissiveIntensity = 0.045 * flicker;
+    currentLamp?.update?.(dt, flicker, reducedMotion);
+    currentPlant?.update?.(dt, reducedMotion);
+    cupboard?.update?.(dt, reducedMotion);
   }
 
   function dispose() {
+    disposed = true;
+    if (currentLamp) {
+      currentLamp.group?.removeFromParent?.();
+      currentLamp.dispose?.();
+      currentLamp = null;
+    }
+    if (currentPlant) {
+      currentPlant.hangGroup?.removeFromParent?.();
+      currentPlant.group?.removeFromParent?.();
+      currentPlant.dispose?.();
+      currentPlant = null;
+    }
+    cupboard?.dispose?.();
     group.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         obj.geometry?.dispose?.();
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const m of mats) {
           m?.dispose?.();
-          // Dispose textures attached to the material (e.g. the GLTF potted-plant leaf maps).
-          // THREE's dispose() is idempotent, so shared textures are safe to touch twice.
-          for (const texKey of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap', 'displacementMap']) {
-            const tex = m?.[texKey];
-            if (tex && typeof tex.dispose === 'function') tex.dispose();
-          }
         }
       }
     });
+    for (const tex of windowTexCache.values()) tex?.dispose?.();
+    windowTexCache.clear();
     [
       shadowTex, plaster.colorMap, plaster.roughnessMap,
       oakDiff, oakNor, oakRough, oakAo, drawerDiff,
-      outdoorTex, skyTex,
-      potTex.colorMap, potTex.roughnessMap,
-      pagesTex, latticeTex, pencil.cedarTex, extraPaperTex,
+      skyTex, pagesTex, clothBottom.map, clothBottom.bumpMap,
+      clothTop.map, clothTop.bumpMap, pencil.cedarTex, extraPaperTex,
     ].forEach((t) => t?.dispose?.());
     group.removeFromParent();
   }
@@ -1226,14 +1285,25 @@ export function createEnvironment(scene, renderer, loadingManager) {
     desk,
     pencil: pencil.group,
     sparePaper: extraPaper,
-    lantern: lanternGroup,
+    cupboard,
+    get lantern() {
+      return currentLamp?.group ?? null;
+    },
+    getWindowTheme: () => currentWindowThemeId,
+    getLampStyle: () => currentLamp?.id ?? ROOM_DEFAULTS.lampStyle,
+    getPlantStyle: () => currentPlant?.id ?? ROOM_DEFAULTS.plantStyle,
+    getLampConfig,
+    setWindowTheme,
+    setLampStyle,
+    setPlantStyle,
     setSparePaperVisible(visible) {
       const v = Boolean(visible);
       extraPaper.visible = v;
       extraPaperShadow.visible = v;
     },
     setHangingPlantVisible(visible) {
-      hangGroup.visible = Boolean(visible);
+      hangingVisible = Boolean(visible);
+      currentPlant?.setHangingVisible?.(hangingVisible);
     },
     lanternLightPos,
     lidRestSpot: new THREE.Vector3(1.42, 0, 0.22),

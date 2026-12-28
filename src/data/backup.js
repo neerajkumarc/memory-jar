@@ -1,4 +1,5 @@
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
+import { getWindowPreset, getLampPreset, getPlantPreset } from '../core/roomPresets.js';
 
 export const SCHEMA_VERSION = 2;
 export const ANCHOR = 'center';
@@ -265,6 +266,25 @@ function normalizeRest(rest, entryId) {
 }
 
 /**
+ * Normalize room customization keys in a backup settings map without dropping other keys.
+ * @param {any} raw
+ */
+function sanitizeSettings(raw) {
+  /** @type {Record<string, any>} */
+  const out = raw && typeof raw === 'object' ? { ...raw } : {};
+  if (Object.prototype.hasOwnProperty.call(out, 'windowTheme')) {
+    out.windowTheme = getWindowPreset(out.windowTheme).id;
+  }
+  if (Object.prototype.hasOwnProperty.call(out, 'lampStyle')) {
+    out.lampStyle = getLampPreset(out.lampStyle).id;
+  }
+  if (Object.prototype.hasOwnProperty.call(out, 'plantStyle')) {
+    out.plantStyle = getPlantPreset(out.plantStyle).id;
+  }
+  return out;
+}
+
+/**
  * Build a versioned v2 `.zip` backup containing `data.json` and `images/*`.
  * @param {import('../core/contracts.js').Entry[]} entries
  * @param {Record<string, any>} [settings]
@@ -331,7 +351,7 @@ export async function buildBackupZip(entries, settings = {}) {
     anchor: ANCHOR,
     coordinateSpace: COORDINATE_SPACE,
     pageAspect: PAGE_ASPECT,
-    settings: settings && typeof settings === 'object' ? { ...settings } : {},
+    settings: sanitizeSettings(settings),
     entries: serializedEntries,
   };
 
@@ -460,7 +480,7 @@ function validateManifest(manifest, zipFiles) {
     anchor: typeof manifest.anchor === 'string' ? manifest.anchor : ANCHOR,
     coordinateSpace: typeof manifest.coordinateSpace === 'string' ? manifest.coordinateSpace : COORDINATE_SPACE,
     pageAspect: typeof manifest.pageAspect === 'number' ? manifest.pageAspect : PAGE_ASPECT,
-    settings: manifest.settings && typeof manifest.settings === 'object' ? { ...manifest.settings } : {},
+    settings: sanitizeSettings(manifest.settings),
     entries,
     warnings,
   };

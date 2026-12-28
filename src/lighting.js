@@ -208,9 +208,10 @@ export async function createLighting(scene, renderer, loadingManager) {
   scene.add(lanternSpotSide);
   scene.add(lanternSpotSide.target);
 
-  const lanternPointBaseIntensity = lanternPoint.intensity;
-  const lanternSpotBaseIntensity = lanternSpot.intensity;
-  const lanternSideBaseIntensity = lanternSpotSide.intensity;
+  let lanternPointBaseIntensity = lanternPoint.intensity;
+  let lanternSpotBaseIntensity = lanternSpot.intensity;
+  let lanternSideBaseIntensity = lanternSpotSide.intensity;
+  const LATTICE_SIDE_RATIO = 2.8 / 4.2;
 
   // Fake additive halo sprite for low tier (replaces UnrealBloomPass at near-zero GPU cost)
   const glowTex = createLanternGlowTexture();
@@ -271,12 +272,111 @@ export async function createLighting(scene, renderer, loadingManager) {
 
   /** @param {THREE.Vector3} pos */
   function setLanternPosition(pos) {
+    lanternBasePos.copy(pos);
     lanternPoint.position.copy(pos);
     lanternSpot.position.set(pos.x + 0.02, pos.y + 0.05, pos.z + 0.02);
     lanternSpot.target.position.set(pos.x + 0.18, pos.y + 0.55, pos.z - 1.55);
     lanternSpotSide.position.set(pos.x - 0.04, pos.y + 0.08, pos.z);
     lanternSpotSide.target.position.set(pos.x - 0.95, pos.y + 0.55, pos.z - 1.55);
     lanternGlowSprite.position.copy(pos);
+  }
+
+  /**
+   * Apply a window lighting preset from src/core/roomPresets.js.
+   * @param {any} preset
+   */
+  function applyWindowPreset(preset) {
+    if (!preset) return;
+    if (preset.bgHex !== undefined) {
+      if (scene.background instanceof THREE.Color) {
+        scene.background.setHex(preset.bgHex);
+      } else {
+        scene.background = new THREE.Color(preset.bgHex);
+      }
+    }
+    if (typeof preset.envIntensity === 'number') {
+      scene.environmentIntensity = preset.envIntensity;
+    }
+    if (preset.keyColor !== undefined) keyLight.color.setHex(preset.keyColor);
+    if (typeof preset.keyIntensity === 'number') keyLight.intensity = preset.keyIntensity;
+    if (preset.hemiSky !== undefined) hemiLight.color.setHex(preset.hemiSky);
+    if (preset.hemiGround !== undefined) hemiLight.groundColor.setHex(preset.hemiGround);
+    if (typeof preset.hemiIntensity === 'number') hemiLight.intensity = preset.hemiIntensity;
+    if (preset.windowLightColor !== undefined) windowLight.color.setHex(preset.windowLightColor);
+    if (typeof preset.windowLightIntensity === 'number') windowLight.intensity = preset.windowLightIntensity;
+    if (preset.frontFillColor !== undefined) frontFill.color.setHex(preset.frontFillColor);
+    if (typeof preset.frontFillIntensity === 'number') frontFill.intensity = preset.frontFillIntensity;
+    if (preset.rimColor !== undefined) rimLight.color.setHex(preset.rimColor);
+    if (typeof preset.rimIntensity === 'number') rimLight.intensity = preset.rimIntensity;
+  }
+
+  /**
+   * Apply a lamp lighting config returned by src/env/lamps.js or environment.setLampStyle().
+   * Removes lattice petal map when useLatticeMap === false so non-lattice lamps never project petals.
+   * @param {{
+   *   lightOffset?: THREE.Vector3 | { x: number, y: number, z: number },
+   *   lightColor?: number,
+   *   pointIntensity?: number,
+   *   spotIntensity?: number,
+   *   spotColor?: number,
+   *   useLatticeMap?: boolean,
+   *   glowScale?: number,
+   *   booksPos?: THREE.Vector3 | { x: number, y: number, z: number },
+   *   booksTopY?: number,
+   *   worldLightPos?: THREE.Vector3 | { x: number, y: number, z: number },
+   * }} cfg
+   */
+  function applyLampConfig(cfg) {
+    if (!cfg) return;
+    if (cfg.worldLightPos) {
+      setLanternPosition(new THREE.Vector3(cfg.worldLightPos.x, cfg.worldLightPos.y, cfg.worldLightPos.z));
+    } else if (cfg.booksPos && cfg.lightOffset) {
+      const topY = typeof cfg.booksTopY === 'number' ? cfg.booksTopY : 0.40;
+      setLanternPosition(new THREE.Vector3(
+        cfg.booksPos.x + 0.05 + cfg.lightOffset.x,
+        topY + cfg.lightOffset.y,
+        cfg.booksPos.z - 0.02 + cfg.lightOffset.z,
+      ));
+    }
+
+    if (cfg.lightColor !== undefined) {
+      lanternPoint.color.setHex(cfg.lightColor);
+      glowMat.color.setHex(cfg.lightColor);
+    }
+    if (typeof cfg.pointIntensity === 'number') {
+      lanternPointBaseIntensity = cfg.pointIntensity;
+    }
+
+    const useLattice = cfg.useLatticeMap === true;
+    if (useLattice) {
+      lanternSpot.map = latticeMap;
+      lanternSpotSide.map = latticeMap;
+      if (cfg.spotColor !== undefined) {
+        lanternSpot.color.setHex(cfg.spotColor);
+        lanternSpotSide.color.setHex(cfg.spotColor);
+      }
+      const spotInt = typeof cfg.spotIntensity === 'number' ? cfg.spotIntensity : 4.2;
+      lanternSpotBaseIntensity = spotInt;
+      lanternSideBaseIntensity = spotInt * LATTICE_SIDE_RATIO;
+    } else {
+      lanternSpot.map = null;
+      lanternSpotSide.map = null;
+      lanternSpotBaseIntensity = 0;
+      lanternSideBaseIntensity = 0;
+      lanternSpot.intensity = 0;
+      lanternSpotSide.intensity = 0;
+    }
+
+    if (typeof cfg.glowScale === 'number') {
+      lanternGlowSprite.scale.set(cfg.glowScale, cfg.glowScale, 1);
+    }
+
+    // Re-sync live intensities immediately using the current lantern on/off level
+    const f = lanternLevel <= 0.002 ? 0 : lanternLevel;
+    lanternPoint.intensity = lanternPointBaseIntensity * f;
+    lanternSpot.intensity = lanternSpotBaseIntensity * f;
+    lanternSpotSide.intensity = lanternSideBaseIntensity * f;
+    glowMat.opacity = Math.max(0, Math.min(1, 0.85 * f));
   }
 
   /** @param {'low'|'med'|'high'} level */
@@ -328,6 +428,8 @@ export async function createLighting(scene, renderer, loadingManager) {
     lanternSpotSide,
     environment,
     setLanternPosition,
+    applyWindowPreset,
+    applyLampConfig,
     setLanternOn,
     isLanternOn,
     isLanternTransitioning,

@@ -1,8 +1,17 @@
 import { buildBackupZip } from './backup.js';
+import {
+  WINDOW_THEME_KEY,
+  LAMP_STYLE_KEY,
+  PLANT_STYLE_KEY,
+  getWindowPreset,
+  getLampPreset,
+  getPlantPreset,
+} from '../core/roomPresets.js';
 
 export const NATIVE_DB_NAME = 'memory-jar';
 export const MUTED_STORAGE_KEY = 'memory-jar:muted';
 export const QUALITY_STORAGE_KEY = 'memory-jar:quality';
+export { WINDOW_THEME_KEY, LAMP_STYLE_KEY, PLANT_STYLE_KEY };
 
 const MIME_TO_EXT = Object.freeze({
   'image/jpeg': 'jpg',
@@ -287,6 +296,18 @@ export function createNativeStorage(opts = {}) {
       if (qualityRaw === 'auto' || qualityRaw === 'high' || qualityRaw === 'low') {
         out.quality = qualityRaw;
       }
+      const windowRaw = await settings.get(WINDOW_THEME_KEY);
+      if (windowRaw !== null) {
+        out.windowTheme = getWindowPreset(windowRaw).id;
+      }
+      const lampRaw = await settings.get(LAMP_STYLE_KEY);
+      if (lampRaw !== null) {
+        out.lampStyle = getLampPreset(lampRaw).id;
+      }
+      const plantRaw = await settings.get(PLANT_STYLE_KEY);
+      if (plantRaw !== null) {
+        out.plantStyle = getPlantPreset(plantRaw).id;
+      }
       return out;
     },
   };
@@ -298,6 +319,15 @@ export function createNativeStorage(opts = {}) {
     }
     if (imported.quality === 'auto' || imported.quality === 'high' || imported.quality === 'low') {
       await settings.set(QUALITY_STORAGE_KEY, imported.quality);
+    }
+    if (Object.prototype.hasOwnProperty.call(imported, 'windowTheme')) {
+      await settings.set(WINDOW_THEME_KEY, getWindowPreset(imported.windowTheme).id);
+    }
+    if (Object.prototype.hasOwnProperty.call(imported, 'lampStyle')) {
+      await settings.set(LAMP_STYLE_KEY, getLampPreset(imported.lampStyle).id);
+    }
+    if (Object.prototype.hasOwnProperty.call(imported, 'plantStyle')) {
+      await settings.set(PLANT_STYLE_KEY, getPlantPreset(imported.plantStyle).id);
     }
   }
 

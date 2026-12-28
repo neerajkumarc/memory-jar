@@ -10,6 +10,10 @@ export function parseDebug() {
   const seed = seedRaw !== null && Number.isFinite(Number(seedRaw))
     ? Math.max(0, Math.min(500, Math.floor(Number(seedRaw))))
     : null;
+  const seedYearsRaw = q.get('seedYears');
+  const seedYears = seedYearsRaw !== null && Number.isFinite(Number(seedYearsRaw))
+    ? Math.max(1, Math.min(12, Math.floor(Number(seedYearsRaw))))
+    : null;
   const demoRaw = q.get('demo');
   const demo = demoRaw !== null
     ? (demoRaw === '' ? 40 : (Number.isFinite(Number(demoRaw)) ? Math.max(0, Math.min(200, Math.floor(Number(demoRaw)))) : 40))
@@ -19,6 +23,7 @@ export function parseDebug() {
   return {
     debug: q.has('debug'),
     seed,
+    seedYears,
     demo,
     tier,
     dateKey: date && DATE_RE.test(date) ? date : null,

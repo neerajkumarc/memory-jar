@@ -1,9 +1,135 @@
 import { STATES } from '../core/contracts.js';
 
-const ICON_CALENDAR = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`;
-const ICON_SOUND_ON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>`;
-const ICON_SOUND_OFF = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4V5z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>`;
-const ICON_SETTINGS = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
+/**
+ * Subtle tactile warm miniature icons sitting cleanly inside unified frosted ivory buttons.
+ * Cohesive Memory Jar palette: honey oak, muted terracotta, antique brass, espresso ink.
+ */
+const ICON_SHELF = `<svg class="mj-tactile-svg" viewBox="0 0 28 28" width="22" height="22" aria-hidden="true">
+  <defs>
+    <linearGradient id="mt-jar-glass" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#dfe9e4" stop-opacity="0.72"/>
+      <stop offset="30%" stop-color="#f7fbf9" stop-opacity="0.88"/>
+      <stop offset="72%" stop-color="#e3ebe6" stop-opacity="0.64"/>
+      <stop offset="100%" stop-color="#c3d0c9" stop-opacity="0.76"/>
+    </linearGradient>
+    <linearGradient id="mt-jar-lid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#eef0f2"/>
+      <stop offset="52%" stop-color="#bcc2c8"/>
+      <stop offset="100%" stop-color="#8b9198"/>
+    </linearGradient>
+    <linearGradient id="mt-jar-twine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#a68156"/>
+      <stop offset="50%" stop-color="#cfa977"/>
+      <stop offset="100%" stop-color="#967047"/>
+    </linearGradient>
+  </defs>
+  <!-- Glass body -->
+  <path d="M9.2 8.8h9.6c0.2 1.2 1.9 1.6 2 3.2v9.6a2.8 2.8 0 0 1-2.8 2.8h-8a2.8 2.8 0 0 1-2.8-2.8V12c0.1-1.6 1.8-2 2-3.2z" fill="url(#mt-jar-glass)" stroke="#6f756d" stroke-opacity="0.75" stroke-width="0.95" stroke-linejoin="round"/>
+  <!-- Tiny folded cream notes inside -->
+  <rect x="9.6" y="16.2" width="5.2" height="4.2" rx="0.6" transform="rotate(-14 12.2 18.3)" fill="#efe2ca" stroke="#b59d78" stroke-width="0.5"/>
+  <rect x="13.2" y="17.2" width="5.2" height="4.0" rx="0.6" transform="rotate(11 15.8 19.2)" fill="#f7eedd" stroke="#b59d78" stroke-width="0.5"/>
+  <rect x="11.4" y="14.2" width="5.0" height="3.8" rx="0.6" transform="rotate(5 13.9 16.1)" fill="#e7d6b9" stroke="#b59d78" stroke-width="0.5"/>
+  <!-- Glass sheen highlight -->
+  <path d="M9.6 12.4v8.2" stroke="#ffffff" stroke-opacity="0.8" stroke-width="1.3" stroke-linecap="round"/>
+  <!-- Brushed silver screw lid -->
+  <rect x="8.3" y="4.2" width="11.4" height="3.8" rx="1.2" fill="url(#mt-jar-lid)" stroke="#5c6166" stroke-width="0.8"/>
+  <line x1="8.8" y1="6.1" x2="19.2" y2="6.1" stroke="#6f757a" stroke-opacity="0.38" stroke-width="0.6"/>
+  <!-- Twine collar around neck -->
+  <path d="M8.6 9.3c3.4 0.8 7.4 0.8 10.8 0" fill="none" stroke="url(#mt-jar-twine)" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M16.2 9.4l1.2 1.8" fill="none" stroke="#967047" stroke-width="0.9" stroke-linecap="round"/>
+</svg>`;
+
+function buildCalendarIconSvg() {
+  const day = String(new Date().getDate());
+  return `<svg class="mj-tactile-svg" viewBox="0 0 28 28" width="22" height="22" aria-hidden="true">
+    <defs>
+      <linearGradient id="mt-cal-top" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#c9715d"/>
+        <stop offset="100%" stop-color="#9e4d3b"/>
+      </linearGradient>
+      <linearGradient id="mt-cal-pad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#fffdf8"/>
+        <stop offset="100%" stop-color="#efe3cf"/>
+      </linearGradient>
+    </defs>
+    <rect x="4" y="5" width="20" height="19" rx="2.8" fill="url(#mt-cal-pad)" stroke="#7b634b" stroke-opacity="0.75" stroke-width="0.9"/>
+    <path d="M4 7.8a2.8 2.8 0 0 1 2.8-2.8h14.4a2.8 2.8 0 0 1 2.8 2.8V11H4V7.8z" fill="url(#mt-cal-top)"/>
+    <line x1="4" y1="11" x2="24" y2="11" stroke="#6f3023" stroke-opacity="0.45" stroke-width="0.7"/>
+    <line x1="4.5" y1="21.8" x2="23.5" y2="21.8" stroke="#cbb99e" stroke-width="0.7"/>
+    <rect x="8.5" y="3" width="2.2" height="4.2" rx="1.1" fill="#d9c6a6" stroke="#6c563f" stroke-width="0.6"/>
+    <rect x="17.3" y="3" width="2.2" height="4.2" rx="1.1" fill="#d9c6a6" stroke="#6c563f" stroke-width="0.6"/>
+    <text x="14" y="20" text-anchor="middle" fill="#3a2c21" font-family="'Cormorant Garamond', Georgia, serif" font-size="11.5" font-weight="700">${day}</text>
+  </svg>`;
+}
+
+const ICON_SOUND_ON = `<svg class="mj-tactile-svg" viewBox="0 0 28 28" width="22" height="22" aria-hidden="true">
+  <defs>
+    <linearGradient id="mt-brass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#c9a36b"/>
+      <stop offset="55%" stop-color="#9c7341"/>
+      <stop offset="100%" stop-color="#6b4b26"/>
+    </linearGradient>
+    <linearGradient id="mt-cone" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#b58d58"/>
+      <stop offset="100%" stop-color="#6e4e2a"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="10.2" width="4.8" height="7.6" rx="1.2" fill="url(#mt-brass)" stroke="#53381a" stroke-width="0.7"/>
+  <path d="M8.6 10.2L15.4 5.5c.6-.4 1.4 0 1.4.8v15.4c0 .8-.8 1.2-1.4.8l-6.8-4.7z" fill="url(#mt-cone)" stroke="#53381a" stroke-width="0.8" stroke-linejoin="round"/>
+  <path d="M9.6 10.6l5.6-3.9" stroke="#fff3d6" stroke-opacity="0.45" stroke-width="0.9" stroke-linecap="round"/>
+  <path d="M19.8 10.3a5.2 5.2 0 0 1 0 7.4" fill="none" stroke="#8a6436" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M22.8 7.6a9.2 9.2 0 0 1 0 12.8" fill="none" stroke="#8a6436" stroke-opacity="0.7" stroke-width="1.7" stroke-linecap="round"/>
+</svg>`;
+
+const ICON_SOUND_OFF = `<svg class="mj-tactile-svg" viewBox="0 0 28 28" width="22" height="22" aria-hidden="true">
+  <defs>
+    <linearGradient id="mt-brass-off" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#b39c80"/>
+      <stop offset="100%" stop-color="#7c6852"/>
+    </linearGradient>
+  </defs>
+  <g opacity="0.72">
+    <rect x="4" y="10.2" width="4.8" height="7.6" rx="1.2" fill="url(#mt-brass-off)" stroke="#5a4938" stroke-width="0.7"/>
+    <path d="M8.6 10.2L15.4 5.5c.6-.4 1.4 0 1.4.8v15.4c0 .8-.8 1.2-1.4.8l-6.8-4.7z" fill="url(#mt-brass-off)" stroke="#5a4938" stroke-width="0.8" stroke-linejoin="round"/>
+  </g>
+  <path d="M19.6 11.2l5.2 5.6M24.8 11.2l-5.2 5.6" fill="none" stroke="#a64f3e" stroke-width="2.1" stroke-linecap="round"/>
+</svg>`;
+
+function gearPath(cx, cy, outerR, innerR, teeth, rot = 0) {
+  let d = '';
+  const step = (Math.PI * 2) / teeth;
+  for (let i = 0; i < teeth; i++) {
+    const a0 = rot + i * step;
+    const a1 = a0 + step * 0.22;
+    const a2 = a0 + step * 0.34;
+    const a3 = a0 + step * 0.62;
+    const a4 = a0 + step * 0.74;
+    const p = (r, a) => `${(cx + Math.cos(a) * r).toFixed(2)} ${(cy + Math.sin(a) * r).toFixed(2)}`;
+    d += (i === 0 ? `M${p(innerR, a0)}` : `L${p(innerR, a0)}`)
+      + `L${p(innerR, a1)}L${p(outerR, a2)}L${p(outerR, a3)}L${p(innerR, a4)}`;
+  }
+  return d + 'Z';
+}
+
+const ICON_SETTINGS = `<svg class="mj-tactile-svg" viewBox="0 0 28 28" width="22" height="22" aria-hidden="true">
+  <defs>
+    <linearGradient id="mt-gear" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#c9a56e"/>
+      <stop offset="52%" stop-color="#8f6d42"/>
+      <stop offset="100%" stop-color="#5e4324"/>
+    </linearGradient>
+    <linearGradient id="mt-gear-in" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f7efe0"/>
+      <stop offset="100%" stop-color="#ddd0ba"/>
+    </linearGradient>
+  </defs>
+  <path d="${gearPath(14, 14, 10.6, 8.1, 8, 0.2)}" fill="url(#mt-gear)" stroke="#4e361c" stroke-width="0.85" stroke-linejoin="round"/>
+  <circle cx="14" cy="14" r="4.8" fill="url(#mt-gear-in)" stroke="#5c4223" stroke-width="0.85"/>
+  <circle cx="14" cy="14" r="2.2" fill="url(#mt-gear)" stroke="#4e361c" stroke-width="0.5"/>
+</svg>`;
+
+const ICON_CHEVRON_LEFT = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>`;
+const ICON_CHEVRON_RIGHT = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>`;
 
 /**
  * Create the calm minimal HUD around the jar.
@@ -13,12 +139,33 @@ const ICON_SETTINGS = `<svg viewBox="0 0 24 24" width="18" height="18" fill="non
  *   onWrite?: () => void,
  *   onSeal?: () => void,
  *   onDiscard?: () => void,
+ *   onCalendar?: () => void,
+ *   onCupboard?: () => void,
+ *   onCupboardStep?: (delta: number) => void,
+ *   onCupboardSelectFocused?: () => void,
+ *   onCupboardClose?: () => void,
+ *   onCustomize?: () => void,
+ *   onReturnCurrentYear?: () => void,
  *   onMute?: (muted: boolean) => void,
  *   onExport?: () => void,
  *   onImport?: (file: File) => void,
  * }} opts
  */
-export function createHud({ root, onPick, onWrite, onCalendar, onMute, onExport, onImport }) {
+export function createHud({
+  root,
+  onPick,
+  onWrite,
+  onCalendar,
+  onCupboard,
+  onCupboardStep,
+  onCupboardSelectFocused,
+  onCupboardClose,
+  onCustomize,
+  onReturnCurrentYear,
+  onMute,
+  onExport,
+  onImport,
+}) {
   let currentState = STATES.BOOT;
   let muted = false;
   let menuOpen = false;
@@ -27,9 +174,31 @@ export function createHud({ root, onPick, onWrite, onCalendar, onMute, onExport,
   const container = document.createElement('div');
   container.className = 'mj-hud';
 
+  // Top-left active-year archive pill (hidden when viewing current year or in cupboard mode)
+  const yearPill = document.createElement('div');
+  yearPill.className = 'mj-year-pill';
+  yearPill.hidden = true;
+
+  const yearPillLabel = document.createElement('span');
+  yearPillLabel.className = 'mj-year-pill-label';
+
+  const yearPillReturnBtn = document.createElement('button');
+  yearPillReturnBtn.type = 'button';
+  yearPillReturnBtn.className = 'mj-year-pill-btn';
+
+  yearPill.appendChild(yearPillLabel);
+  yearPill.appendChild(yearPillReturnBtn);
+
   // Top-right minimal icon buttons
   const topRight = document.createElement('div');
   topRight.className = 'mj-hud-top-right';
+
+  const cupboardBtn = document.createElement('button');
+  cupboardBtn.type = 'button';
+  cupboardBtn.className = 'mj-icon-btn';
+  cupboardBtn.setAttribute('aria-label', 'Past years shelf');
+  cupboardBtn.setAttribute('aria-expanded', 'false');
+  cupboardBtn.innerHTML = ICON_SHELF;
 
   const calendarBtn = document.createElement('button');
   calendarBtn.type = 'button';
@@ -37,7 +206,7 @@ export function createHud({ root, onPick, onWrite, onCalendar, onMute, onExport,
   calendarBtn.setAttribute('aria-label', 'Calendar');
   calendarBtn.setAttribute('aria-expanded', 'false');
   calendarBtn.setAttribute('aria-haspopup', 'dialog');
-  calendarBtn.innerHTML = ICON_CALENDAR;
+  calendarBtn.innerHTML = buildCalendarIconSvg();
 
   const muteBtn = document.createElement('button');
   muteBtn.type = 'button';
@@ -65,6 +234,15 @@ export function createHud({ root, onPick, onWrite, onCalendar, onMute, onExport,
 
   const divider = document.createElement('div');
   divider.className = 'mj-popover-divider';
+
+  const customizeBtn = document.createElement('button');
+  customizeBtn.type = 'button';
+  customizeBtn.className = 'mj-popover-item';
+  customizeBtn.setAttribute('role', 'menuitem');
+  customizeBtn.textContent = 'Customize room';
+
+  const dividerCustomize = document.createElement('div');
+  dividerCustomize.className = 'mj-popover-divider';
 
   const exportBtn = document.createElement('button');
   exportBtn.type = 'button';
@@ -99,6 +277,8 @@ export function createHud({ root, onPick, onWrite, onCalendar, onMute, onExport,
 
   popover.appendChild(countLabel);
   popover.appendChild(divider);
+  popover.appendChild(customizeBtn);
+  popover.appendChild(dividerCustomize);
   popover.appendChild(exportBtn);
   popover.appendChild(importBtn);
   popover.appendChild(importInput);
@@ -180,6 +360,7 @@ export function createHud({ root, onPick, onWrite, onCalendar, onMute, onExport,
     })
     .catch(() => {});
 
+  topRight.appendChild(cupboardBtn);
   topRight.appendChild(calendarBtn);
   topRight.appendChild(muteBtn);
   topRight.appendChild(settingsBtn);
@@ -225,6 +406,53 @@ export function createHud({ root, onPick, onWrite, onCalendar, onMute, onExport,
   bottomBar.appendChild(pickWrap);
   bottomBar.appendChild(writeWrap);
 
+  // Cupboard Mode bar (visible only when ctx.cupboardOpen === true)
+  const cupboardBar = document.createElement('div');
+  cupboardBar.className = 'mj-cupboard-bar';
+  cupboardBar.setAttribute('role', 'region');
+  cupboardBar.setAttribute('aria-label', 'Past years shelf controls');
+  cupboardBar.hidden = true;
+
+  const cupboardNav = document.createElement('div');
+  cupboardNav.className = 'mj-cupboard-nav';
+
+  const cupboardPrevBtn = document.createElement('button');
+  cupboardPrevBtn.type = 'button';
+  cupboardPrevBtn.className = 'mj-cupboard-arrow';
+  cupboardPrevBtn.setAttribute('aria-label', 'Previous year');
+  cupboardPrevBtn.innerHTML = ICON_CHEVRON_LEFT;
+
+  const cupboardCenterBtn = document.createElement('button');
+  cupboardCenterBtn.type = 'button';
+  cupboardCenterBtn.className = 'mj-cupboard-focus';
+
+  const cupboardYearLine = document.createElement('span');
+  cupboardYearLine.className = 'mj-cupboard-year';
+
+  const cupboardActionLine = document.createElement('span');
+  cupboardActionLine.className = 'mj-cupboard-sub';
+
+  cupboardCenterBtn.appendChild(cupboardYearLine);
+  cupboardCenterBtn.appendChild(cupboardActionLine);
+
+  const cupboardNextBtn = document.createElement('button');
+  cupboardNextBtn.type = 'button';
+  cupboardNextBtn.className = 'mj-cupboard-arrow';
+  cupboardNextBtn.setAttribute('aria-label', 'Next year');
+  cupboardNextBtn.innerHTML = ICON_CHEVRON_RIGHT;
+
+  cupboardNav.appendChild(cupboardPrevBtn);
+  cupboardNav.appendChild(cupboardCenterBtn);
+  cupboardNav.appendChild(cupboardNextBtn);
+
+  const cupboardCloseBtn = document.createElement('button');
+  cupboardCloseBtn.type = 'button';
+  cupboardCloseBtn.className = 'mj-btn mj-btn-secondary mj-cupboard-close';
+  cupboardCloseBtn.textContent = 'Close shelf';
+
+  cupboardBar.appendChild(cupboardNav);
+  cupboardBar.appendChild(cupboardCloseBtn);
+
   // Quiet toast pill
   const toastEl = document.createElement('div');
   toastEl.className = 'mj-toast';
@@ -232,8 +460,10 @@ export function createHud({ root, onPick, onWrite, onCalendar, onMute, onExport,
   toastEl.setAttribute('aria-live', 'polite');
   toastEl.hidden = true;
 
+  container.appendChild(yearPill);
   container.appendChild(topRight);
   container.appendChild(bottomBar);
+  container.appendChild(cupboardBar);
   container.appendChild(toastEl);
   root.appendChild(container);
 
@@ -263,6 +493,12 @@ export function createHud({ root, onPick, onWrite, onCalendar, onMute, onExport,
     }
   }
 
+  cupboardBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setMenuOpen(false);
+    onCupboard?.();
+  });
+
   calendarBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     setMenuOpen(false);
@@ -278,6 +514,34 @@ export function createHud({ root, onPick, onWrite, onCalendar, onMute, onExport,
   settingsBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     setMenuOpen(!menuOpen);
+  });
+
+  customizeBtn.addEventListener('click', () => {
+    setMenuOpen(false);
+    onCustomize?.();
+  });
+
+  yearPillReturnBtn.addEventListener('click', () => {
+    onReturnCurrentYear?.();
+  });
+
+  cupboardPrevBtn.addEventListener('click', () => {
+    if (cupboardPrevBtn.disabled) return;
+    onCupboardStep?.(-1);
+  });
+
+  cupboardNextBtn.addEventListener('click', () => {
+    if (cupboardNextBtn.disabled) return;
+    onCupboardStep?.(1);
+  });
+
+  cupboardCenterBtn.addEventListener('click', () => {
+    if (cupboardCenterBtn.disabled) return;
+    onCupboardSelectFocused?.();
+  });
+
+  cupboardCloseBtn.addEventListener('click', () => {
+    onCupboardClose?.();
   });
 
   exportBtn.addEventListener('click', () => {
@@ -316,6 +580,13 @@ export function createHud({ root, onPick, onWrite, onCalendar, onMute, onExport,
    *   hasSealedToday?: boolean,
    *   hasActiveDraft?: boolean,
    *   muted?: boolean,
+   *   activeYear?: number,
+   *   currentYear?: number,
+   *   cupboardOpen?: boolean,
+   *   cupboardYear?: number,
+   *   cupboardYearCount?: number,
+   *   cupboardIsCurrentOnDesk?: boolean,
+   *   cupboardYearsCount?: number,
    * }} [ctx]
    */
   function setState(state, ctx = {}) {
@@ -329,6 +600,14 @@ export function createHud({ root, onPick, onWrite, onCalendar, onMute, onExport,
     const sealedCount = Math.max(0, Number(ctx.sealedCount ?? 0));
     const hasSealedToday = Boolean(ctx.hasSealedToday);
     const hasActiveDraft = Boolean(ctx.hasActiveDraft);
+    const activeYear = Number.isFinite(ctx.activeYear) ? Number(ctx.activeYear) : null;
+    const currentYear = Number.isFinite(ctx.currentYear) ? Number(ctx.currentYear) : null;
+    const isPastYear = activeYear !== null && currentYear !== null && activeYear !== currentYear;
+    const cupboardOpen = Boolean(ctx.cupboardOpen);
+
+    if (typeof ctx.cupboardOpen === 'boolean') {
+      setCupboardExpanded(cupboardOpen);
+    }
 
     if (sealedCount === 0) {
       countLabel.textContent = 'The jar is empty';
@@ -339,29 +618,83 @@ export function createHud({ root, onPick, onWrite, onCalendar, onMute, onExport,
     }
 
     const isIdle = currentState === STATES.IDLE;
-    bottomBar.hidden = !isIdle;
 
-    if (isIdle) {
+    // Top-left active-year archive pill (only when viewing a past-year jar in IDLE)
+    const showYearPill = isIdle && !cupboardOpen && isPastYear;
+    yearPill.hidden = !showYearPill;
+    if (showYearPill) {
+      yearPillLabel.textContent = `${activeYear} Jar`;
+      yearPillReturnBtn.textContent = `Back to ${currentYear}`;
+    }
+
+    // Cupboard mode swaps out the normal bottom bar
+    const showCupboardBar = isIdle && cupboardOpen;
+    cupboardBar.hidden = !showCupboardBar;
+    bottomBar.hidden = !isIdle || cupboardOpen;
+
+    if (showCupboardBar) {
+      const cYear = Number.isFinite(ctx.cupboardYear) ? Number(ctx.cupboardYear) : (activeYear ?? currentYear ?? new Date().getFullYear());
+      const cCount = Math.max(0, Number(ctx.cupboardYearCount ?? 0));
+      const yearsCount = Math.max(0, Number(ctx.cupboardYearsCount ?? 0));
+      const isFuture = Boolean(ctx.cupboardYearIsFuture);
+      const onDesk = Boolean(ctx.cupboardIsCurrentOnDesk);
+      const countText = cCount === 1 ? '1 note' : `${cCount} notes`;
+
+      cupboardYearLine.textContent = isFuture ? `${cYear} · Next year` : `${cYear} · ${countText}`;
+      cupboardCenterBtn.classList.toggle('is-on-desk', onDesk);
+      cupboardCenterBtn.classList.toggle('is-future', isFuture);
+      cupboardCenterBtn.disabled = onDesk;
+      cupboardCenterBtn.setAttribute('aria-disabled', String(onDesk));
+
+      if (onDesk || isFuture) {
+        cupboardActionLine.textContent = '';
+        cupboardActionLine.hidden = true;
+        cupboardCenterBtn.setAttribute('aria-label', isFuture ? `${cYear}, use this next year` : `${cYear}, ${countText}`);
+      } else {
+        cupboardActionLine.textContent = `Open ${cYear}`;
+        cupboardActionLine.hidden = false;
+        cupboardCenterBtn.setAttribute('aria-label', `Open ${cYear} jar (${countText})`);
+      }
+
+      const canStep = yearsCount > 1;
+      cupboardPrevBtn.hidden = !canStep;
+      cupboardNextBtn.hidden = !canStep;
+      cupboardPrevBtn.disabled = !canStep;
+      cupboardNextBtn.disabled = !canStep;
+      cupboardNav.classList.toggle('is-single', !canStep);
+    }
+
+    if (isIdle && !cupboardOpen) {
       const empty = sealedCount === 0;
       pickBtn.disabled = empty;
       pickBtn.setAttribute('aria-disabled', String(empty));
       pickBtn.title = empty ? 'The jar is empty' : 'Take a random note out of the jar';
       pickHint.hidden = !empty;
 
-      if (hasActiveDraft) {
+      if (isPastYear) {
         writeBtn.hidden = false;
-        writeBtn.textContent = 'Continue draft';
-        doneTodayLabel.hidden = true;
-      } else if (hasSealedToday) {
-        writeBtn.hidden = false;
-        writeBtn.textContent = "Edit today's note";
+        writeBtn.textContent = `Write in ${currentYear}`;
+        writeBtn.classList.remove('mj-btn-primary');
+        writeBtn.classList.add('mj-btn-ghost');
         doneTodayLabel.hidden = true;
       } else {
-        writeBtn.hidden = false;
-        writeBtn.textContent = "Write today's note";
-        doneTodayLabel.hidden = true;
+        writeBtn.classList.add('mj-btn-primary');
+        writeBtn.classList.remove('mj-btn-ghost');
+        if (hasActiveDraft) {
+          writeBtn.hidden = false;
+          writeBtn.textContent = 'Continue draft';
+          doneTodayLabel.hidden = true;
+        } else if (hasSealedToday) {
+          writeBtn.hidden = false;
+          writeBtn.textContent = "Edit today's note";
+          doneTodayLabel.hidden = true;
+        } else {
+          writeBtn.hidden = false;
+          writeBtn.textContent = "Write today's note";
+          doneTodayLabel.hidden = true;
+        }
       }
-    } else {
+    } else if (!isIdle) {
       setMenuOpen(false);
     }
   }
@@ -396,9 +729,15 @@ export function createHud({ root, onPick, onWrite, onCalendar, onMute, onExport,
     calendarBtn.setAttribute('aria-expanded', String(Boolean(open)));
   }
 
+  function setCupboardExpanded(open) {
+    cupboardBtn.setAttribute('aria-expanded', String(Boolean(open)));
+    cupboardBtn.classList.toggle('is-active', Boolean(open));
+  }
+
   return {
     setState,
     setCalendarExpanded,
+    setCupboardExpanded,
     toast,
     dispose,
   };

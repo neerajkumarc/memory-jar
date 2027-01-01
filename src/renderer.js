@@ -19,9 +19,9 @@ export function createRenderer(canvas) {
     powerPreference: 'default', // lets macOS/laptops stay on low-power integrated GPU instead of spinning up dGPU
   });
 
-  const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy?.() ?? 4);
-  // Fixed balanced-high quality (~15% lighter than max high: real glass + bloom, no SMAA)
-  const capDpr = isMobile ? 1.5 : 1.75;
+  const maxAnisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy?.() ?? 4);
+  // High-quality rendering (+30% further over prior bump: sharper DPR, glass refraction, anisotropy)
+  const capDpr = isMobile ? 2.5 : 2.9;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, capDpr));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
 
@@ -36,16 +36,16 @@ export function createRenderer(canvas) {
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
 
-  // Slightly reduced transmission scale (~26% fewer glass fragment pixels, still crisp!)
-  renderer.transmissionResolutionScale = isMobile ? 0.52 : 0.62;
+  // Near-native transmission scale for ultra-crisp refraction through the glass jar
+  renderer.transmissionResolutionScale = isMobile ? 0.88 : 1.0;
 
   let activeLevel = 'high';
   let dynamicScale = 1.0;
 
   function applyPixelRatio() {
     const dpr = window.devicePixelRatio || 1;
-    const cap = activeLevel === 'low' ? 1.0 : (activeLevel === 'med' ? 1.5 : (isMobile ? 1.5 : 1.75));
-    renderer.setPixelRatio(Math.max(0.65, Math.min(dpr, cap) * dynamicScale));
+    const cap = activeLevel === 'low' ? 1.0 : (activeLevel === 'med' ? 1.5 : (isMobile ? 2.5 : 2.9));
+    renderer.setPixelRatio(Math.max(0.85, Math.min(dpr, cap) * dynamicScale));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
   }
 
@@ -56,9 +56,9 @@ export function createRenderer(canvas) {
     if (level === 'low') {
       renderer.transmissionResolutionScale = 0.5;
     } else if (level === 'med') {
-      renderer.transmissionResolutionScale = 0.58;
+      renderer.transmissionResolutionScale = 0.95;
     } else {
-      renderer.transmissionResolutionScale = isMobile ? 0.52 : 0.62;
+      renderer.transmissionResolutionScale = isMobile ? 0.88 : 1.0;
     }
     applyPixelRatio();
     renderer.shadowMap.needsUpdate = true;
@@ -66,7 +66,7 @@ export function createRenderer(canvas) {
 
   /** @param {number} scale */
   function setDynamicScale(scale) {
-    const clamped = Math.max(0.65, Math.min(1.0, scale));
+    const clamped = Math.max(0.85, Math.min(1.0, scale));
     if (Math.abs(clamped - dynamicScale) < 0.02) return false;
     dynamicScale = clamped;
     applyPixelRatio();

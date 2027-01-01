@@ -140,7 +140,7 @@ function createDustMotes(scene) {
   function setQuality(level) {
     const n = level === 'low' ? 16 : (level === 'med' ? 32 : Math.min(count, 48));
     geo.setDrawRange(0, n);
-    mat.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, level === 'low' ? 1.0 : (level === 'med' ? 1.5 : 1.75));
+    mat.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, level === 'low' ? 1.0 : (level === 'med' ? 1.5 : 2.5));
   }
 
   function setTint(hex, opacity) {

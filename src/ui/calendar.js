@@ -207,6 +207,15 @@ export function createCalendar({ root, todayKey, onSelectEntry, onOpenChange }) 
       grid.appendChild(btn);
     }
 
+    // Pad trailing blank cells so every month always renders 6 rows (constant sheet height)
+    const filledCells = firstWeekday + daysInMonth;
+    for (let i = filledCells; i < 42; i++) {
+      const blank = document.createElement('span');
+      blank.className = 'mj-calendar-day is-empty';
+      blank.setAttribute('aria-hidden', 'true');
+      grid.appendChild(blank);
+    }
+
     if (monthCount === 0) {
       footer.textContent = `No notes in ${monthName}`;
     } else if (monthCount === 1) {

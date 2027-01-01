@@ -21,7 +21,7 @@
       "backgroundColor": "#f5ede0"
     },
     "Keyboard": {
-      "resize": "native",
+      "resize": "none",
       "resizeOnFullScreen": true
     }
   }

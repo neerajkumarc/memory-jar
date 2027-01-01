@@ -124,9 +124,9 @@ export function createPostProcessing(renderer, scene, camera) {
     composer.addPass(bokehPass);
   }
 
-  // Quarter-res high-threshold bloom: softer glow at 4x less GPU fill cost!
+  // Soft high-threshold bloom (+30% resolution for cleaner glints)
   const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(Math.max(1, Math.floor(width * 0.25)), Math.max(1, Math.floor(height * 0.25))),
+    new THREE.Vector2(Math.max(1, Math.floor(width * 0.43)), Math.max(1, Math.floor(height * 0.43))),
     0.075,
     0.34,
     1.55,
@@ -139,9 +139,9 @@ export function createPostProcessing(renderer, scene, camera) {
   const gradePass = new ShaderPass(WarmGradeVignetteShader);
   composer.addPass(gradePass);
 
-  // Lightweight SMAAPass disabled by default (saves a full-screen edge pass for cooler running)
+  // Lightweight SMAAPass enabled on high tier for cleaner anti-aliased edges
   const smaaPass = new SMAAPass();
-  smaaPass.enabled = false;
+  smaaPass.enabled = true;
   composer.addPass(smaaPass);
 
   let currentQuality = 'high';
@@ -162,7 +162,7 @@ export function createPostProcessing(renderer, scene, camera) {
     } else {
       bloomPass.enabled = true;
       gradePass.enabled = true;
-      smaaPass.enabled = false;
+      smaaPass.enabled = true;
     }
   }
 
@@ -172,7 +172,7 @@ export function createPostProcessing(renderer, scene, camera) {
     composer.setPixelRatio(renderer.getPixelRatio());
     composer.setSize(sw, sh);
     gtaoPass.setSize?.(sw, sh);
-    bloomPass.resolution.set(Math.max(1, Math.floor(sw * 0.25)), Math.max(1, Math.floor(sh * 0.25)));
+    bloomPass.resolution.set(Math.max(1, Math.floor(sw * 0.43)), Math.max(1, Math.floor(sh * 0.43)));
     if (smaaPass.enabled) smaaPass.setSize(sw, sh);
   }
 

@@ -313,6 +313,7 @@
 .mj-calendar-grid {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
+  grid-template-rows: repeat(6, 36px);
   gap: 3px;
 }
 
@@ -412,6 +413,10 @@
     border-radius: 999px;
     background: rgba(108, 93, 78, 0.28);
     margin: 0 auto 12px;
+  }
+
+  .mj-calendar-grid {
+    grid-template-rows: repeat(6, 44px);
   }
 
   .mj-calendar-day {
@@ -683,6 +688,100 @@ html[data-tier="low"] .mj-calendar {
   display: none;
 }
 
+/* Long-press tooltip pill for icon-only buttons */
+.mj-longpress-tip {
+  position: fixed;
+  z-index: 3000;
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: rgba(42, 33, 25, 0.92);
+  color: #faf3e8;
+  font-family: var(--serif);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.015em;
+  white-space: nowrap;
+  border: 1px solid rgba(255, 245, 230, 0.22);
+  box-shadow: 0 8px 22px rgba(20, 14, 9, 0.30);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  opacity: 0;
+  transform: translateY(4px) scale(0.96);
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+
+.mj-longpress-tip[data-placement="bottom"] {
+  transform: translateY(-4px) scale(0.96);
+}
+
+.mj-longpress-tip.is-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.mj-longpress-tip[hidden] {
+  display: none;
+}
+
+/* Warm Backup modal (Export / Import) */
+.mj-backup-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(28, 22, 16, 0.48);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  pointer-events: auto;
+}
+
+.mj-backup-overlay[hidden] {
+  display: none;
+}
+
+.mj-backup-card {
+  width: 100%;
+  max-width: 340px;
+  padding: 22px 22px 18px;
+  border-radius: 18px;
+  background: #fbf6ec;
+  color: #2e241b;
+  border: 1px solid rgba(138, 106, 69, 0.2);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24);
+  font-family: var(--serif);
+  text-align: center;
+}
+
+.mj-backup-title {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 500;
+  color: #2e241b;
+}
+
+.mj-backup-sub {
+  margin: 0 0 18px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+.mj-backup-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mj-backup-actions .mj-btn {
+  width: 100%;
+  min-height: 44px;
+}
+
 /* Editor / Reader Overlays (smooth crossfade with matched 3D sheet) */
 .mj-overlay {
   position: fixed;
@@ -703,6 +802,10 @@ html[data-tier="low"] .mj-calendar {
 
 .mj-overlay[hidden] {
   display: none;
+}
+
+.mj-overlay.is-keyboard-open {
+  padding-bottom: 12px;
 }
 
 .mj-page-stage {
@@ -1054,6 +1157,10 @@ html[data-tier="low"] .mj-calendar {
   line-height: 1;
 }
 
+.mj-btn-kb-dismiss {
+  display: none;
+}
+
 .mj-actions-group[hidden] {
   display: none;
 }
@@ -1111,7 +1218,7 @@ html[data-tier="low"] .mj-calendar {
 }
 
 /* Phone Notes-app style editor & reader so the keyboard never crushes the page */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (hover: none) and (pointer: coarse) {
   .mj-hud[data-state="WRITING"] .mj-hud-top-right,
   .mj-hud[data-state="READING"] .mj-hud-top-right {
     opacity: 0;
@@ -1122,36 +1229,53 @@ html[data-tier="low"] .mj-calendar {
     top: var(--vv-top, 0px);
     left: 0;
     right: 0;
-    bottom: auto;
-    height: var(--vv-height, 100dvh);
+    bottom: 0;
+    height: auto;
     padding: 0;
-    background: #f5ede0;
+    background: #eadbc4;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     align-items: stretch;
     justify-content: stretch;
   }
 
-  .mj-page-stage {
-    gap: 0;
-    width: 100%;
-    height: 100%;
-    justify-content: stretch;
-    align-items: stretch;
+  .mj-overlay.is-keyboard-open {
+    padding: 0;
   }
 
+  .mj-page-stage {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    background: #f5ede0;
+    padding-bottom: calc(55px + max(12px, env(safe-area-inset-bottom)));
+  }
+
+  .mj-overlay.is-keyboard-open .mj-page-stage {
+    padding-bottom: calc(max(var(--vv-bottom, 0px), var(--kb-height, 0px)) + 63px);
+  }
+
+  /* Physical paper sheet: baseline height never changes when the keyboard opens,
+     so photos keep their exact spot and scroll together with the text like real paper! */
   .mj-page {
     --page-w: 100vw;
+    --page-base-h: calc(100dvh - 55px - max(12px, env(safe-area-inset-bottom)));
+    position: relative;
     width: 100%;
+    min-height: var(--page-base-h);
     height: auto;
     max-height: none;
     aspect-ratio: auto;
-    flex: 1 1 auto;
-    min-height: 0;
+    flex: 0 0 auto;
     border-radius: 0;
     box-shadow: none;
     container-type: normal;
-    padding: max(14px, env(safe-area-inset-top)) 20px 8px;
+    padding: max(14px, env(safe-area-inset-top)) 20px 24px;
+    overflow: visible;
   }
 
   .mj-page:focus-within {
@@ -1173,22 +1297,41 @@ html[data-tier="low"] .mj-calendar {
     font-size: 13px;
   }
 
+  .mj-editor-input-wrap {
+    flex: 1 0 auto;
+    overflow: visible;
+    padding-bottom: 0;
+  }
+
+  .mj-overlay.is-keyboard-open .mj-editor-input-wrap {
+    padding-bottom: 0;
+  }
+
   .mj-editor-textarea,
   .mj-reader-text {
     --line-step: 32px;
     font-size: 25px;
     line-height: 32px;
     padding-bottom: 12px;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
+    overflow-y: hidden;
+  }
+
+  .mj-editor-textarea {
+    flex: 1 0 auto;
   }
 
   .mj-page-status {
-    position: static;
-    flex: 0 0 auto;
-    padding: 4px 0 0;
+    position: fixed;
+    right: 20px;
+    bottom: calc(55px + max(12px, env(safe-area-inset-bottom)) + 6px);
+    padding: 0;
     font-size: 13px;
     text-align: right;
+    z-index: 9;
+  }
+
+  .mj-overlay.is-keyboard-open .mj-page-status {
+    bottom: calc(max(var(--vv-bottom, 0px), var(--kb-height, 0px)) + 69px);
   }
 
 /* Transparent >=44x44 touch hit areas for small polaroid controls */
@@ -1199,11 +1342,16 @@ html[data-tier="low"] .mj-calendar {
   inset: -12px;
 }
 
-  /* Keep photos at their real relative (x, y, scale, rot, z) coordinates on phone
-     so layouts match desktop and users can drag/resize photos by touch! */
+  /* Keep photos locked to the baseline full sheet height so typing more lines
+     or opening/closing the keyboard never shifts them, while scrolling moves them
+     with the paper right out from behind the keyboard! */
   .mj-photos-layer {
     position: absolute;
-    inset: 0;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: auto;
+    height: var(--page-base-h);
     pointer-events: none;
     z-index: 4;
   }
@@ -1243,8 +1391,12 @@ html[data-tier="low"] .mj-calendar {
     font-size: 14px;
   }
 
-  /* Cozy stationery tray docked right above the mobile keyboard */
+  /* Cozy stationery tray pinned right above the mobile keyboard while the paper scrolls behind it */
   .mj-actions-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: max(var(--vv-bottom, 0px), var(--kb-height, 0px));
     width: 100%;
     max-width: none;
     padding: 10px 14px max(12px, env(safe-area-inset-bottom));
@@ -1254,10 +1406,27 @@ html[data-tier="low"] .mj-calendar {
       inset 0 1px 0 rgba(255, 252, 246, 0.78),
       0 -8px 22px rgba(92, 69, 46, 0.08);
     flex: 0 0 auto;
+    z-index: 10;
+  }
+
+  /* Seamless tray color behind the rounded iOS 26 keyboard corners */
+  .mj-actions-bar::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    height: 100dvh;
+    background: #eadbc4;
+    pointer-events: none;
   }
 
   .mj-overlay.is-keyboard-open .mj-actions-bar {
-    padding-bottom: 10px;
+    padding-bottom: 8px;
+  }
+
+  .mj-overlay.is-keyboard-open .mj-btn-kb-dismiss {
+    display: inline-flex;
   }
 
   .mj-actions-group {
@@ -1487,6 +1656,31 @@ html[data-tier="low"] .mj-calendar {
   .mj-reader-overlay .mj-btn-forget {
     color: #843d32;
     border-color: rgba(143, 72, 59, 0.20);
+  }
+}
+
+@media (max-width: 430px) {
+  .mj-overlay.is-keyboard-open .mj-actions-bar {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+
+  .mj-overlay.is-keyboard-open .mj-actions-group,
+  .mj-overlay.is-keyboard-open .mj-actions-cluster {
+    gap: 6px;
+  }
+
+  .mj-overlay.is-keyboard-open .mj-actions-bar .mj-btn {
+    padding: 0 11px;
+    font-size: 14px;
+    gap: 5px;
+  }
+
+  .mj-overlay.is-keyboard-open .mj-actions-bar .mj-btn-compact {
+    width: 42px;
+    min-width: 42px;
+    height: 42px;
+    padding: 0;
   }
 }
 

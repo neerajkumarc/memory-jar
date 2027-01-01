@@ -364,6 +364,8 @@ async function boot() {
     .catch(() => {});
 
   // Native platform lifecycle hooks (keyboard inset, back button, background/foreground)
+  const { initLongPressTooltips } = await import('./ui/tooltip.js');
+  const disposeTooltips = initLongPressTooltips();
   let nativePlatform = null;
   import('./native/platform.js')
     .then(async ({ initNativePlatform }) => {
@@ -502,6 +504,7 @@ async function boot() {
     renderer.domElement.removeEventListener('webglcontextlost', onContextLost, false);
     renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored, false);
     canvas.removeEventListener('gesturestart', preventGesture);
+    disposeTooltips?.();
     nativePlatform?.dispose?.();
     debugHandles?.gui?.destroy?.();
     debugHandles?.badge?.remove?.();

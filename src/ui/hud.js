@@ -244,22 +244,58 @@ export function createHud({
   const dividerCustomize = document.createElement('div');
   dividerCustomize.className = 'mj-popover-divider';
 
-  const exportBtn = document.createElement('button');
-  exportBtn.type = 'button';
-  exportBtn.className = 'mj-popover-item';
-  exportBtn.setAttribute('role', 'menuitem');
-  exportBtn.textContent = 'Export backup';
-
-  const importBtn = document.createElement('button');
-  importBtn.type = 'button';
-  importBtn.className = 'mj-popover-item';
-  importBtn.setAttribute('role', 'menuitem');
-  importBtn.textContent = 'Import backup';
+  const backupBtn = document.createElement('button');
+  backupBtn.type = 'button';
+  backupBtn.className = 'mj-popover-item';
+  backupBtn.setAttribute('role', 'menuitem');
+  backupBtn.style.minHeight = '44px';
+  backupBtn.textContent = 'Backup';
 
   const importInput = document.createElement('input');
   importInput.type = 'file';
   importInput.accept = '.zip,.json,application/zip,application/json';
   importInput.hidden = true;
+
+  // Warm Backup modal offering Export or Import
+  const backupModal = document.createElement('div');
+  backupModal.className = 'mj-backup-overlay';
+  backupModal.setAttribute('role', 'dialog');
+  backupModal.setAttribute('aria-modal', 'true');
+  backupModal.setAttribute('aria-label', 'Backup');
+  backupModal.hidden = true;
+
+  const backupCard = document.createElement('div');
+  backupCard.className = 'mj-backup-card';
+
+  const backupTitle = document.createElement('h2');
+  backupTitle.className = 'mj-backup-title';
+  backupTitle.textContent = 'Backup';
+
+  const backupSub = document.createElement('p');
+  backupSub.className = 'mj-backup-sub';
+  backupSub.textContent = 'Save a copy of your jar or restore notes from a backup file.';
+
+  const backupActions = document.createElement('div');
+  backupActions.className = 'mj-backup-actions';
+
+  const exportBtn = document.createElement('button');
+  exportBtn.type = 'button';
+  exportBtn.className = 'mj-btn mj-btn-primary';
+  exportBtn.textContent = 'Export backup';
+
+  const importBtn = document.createElement('button');
+  importBtn.type = 'button';
+  importBtn.className = 'mj-btn mj-btn-secondary';
+  importBtn.textContent = 'Import backup';
+
+  const backupCancelBtn = document.createElement('button');
+  backupCancelBtn.type = 'button';
+  backupCancelBtn.className = 'mj-btn mj-btn-ghost';
+  backupCancelBtn.textContent = 'Close';
+
+  backupActions.append(exportBtn, importBtn, backupCancelBtn);
+  backupCard.append(backupTitle, backupSub, backupActions);
+  backupModal.appendChild(backupCard);
 
   const privacyBtn = document.createElement('button');
   privacyBtn.type = 'button';
@@ -279,11 +315,11 @@ export function createHud({
   popover.appendChild(divider);
   popover.appendChild(customizeBtn);
   popover.appendChild(dividerCustomize);
-  popover.appendChild(exportBtn);
-  popover.appendChild(importBtn);
+  popover.appendChild(backupBtn);
   popover.appendChild(importInput);
   popover.appendChild(divider3);
   popover.appendChild(privacyBtn);
+  root.appendChild(backupModal);
 
   // Native-only settings (strictly hidden on web)
   import('../data/storage.js')
@@ -329,7 +365,7 @@ export function createHud({
       lockBtn.type = 'button';
       lockBtn.className = 'mj-popover-item';
       lockBtn.style.minHeight = '44px';
-      lockBtn.textContent = `App lock (screen lock): ${lockOn ? 'On' : 'Off'}`;
+      lockBtn.textContent = `App lock: ${lockOn ? 'On' : 'Off'}`;
       lockBtn.addEventListener('click', async () => {
         const next = !lockOn;
         if (next) {
@@ -341,22 +377,10 @@ export function createHud({
         }
         lockOn = next;
         await features.setAppLockEnabled?.(next);
-        lockBtn.textContent = `App lock (screen lock): ${next ? 'On' : 'Off'}`;
+        lockBtn.textContent = `App lock: ${next ? 'On' : 'Off'}`;
       });
 
-      let hapticsOn = (await features.isHapticsEnabled?.()) !== false;
-      const hapBtn = document.createElement('button');
-      hapBtn.type = 'button';
-      hapBtn.className = 'mj-popover-item';
-      hapBtn.style.minHeight = '44px';
-      hapBtn.textContent = `Haptics: ${hapticsOn ? 'On' : 'Off'}`;
-      hapBtn.addEventListener('click', async () => {
-        hapticsOn = !hapticsOn;
-        await features.setHapticsEnabled?.(hapticsOn);
-        hapBtn.textContent = `Haptics: ${hapticsOn ? 'On' : 'Off'}`;
-      });
-
-      popover.append(remBtn, timeInput, lockBtn, hapBtn);
+      popover.append(remBtn, timeInput, lockBtn);
     })
     .catch(() => {});
 
@@ -544,8 +568,28 @@ export function createHud({
     onCupboardClose?.();
   });
 
-  exportBtn.addEventListener('click', () => {
+  function setBackupModalOpen(open) {
+    backupModal.hidden = !open;
+    if (open) {
+      exportBtn.focus({ preventScroll: true });
+    }
+  }
+
+  backupBtn.addEventListener('click', () => {
     setMenuOpen(false);
+    setBackupModalOpen(true);
+  });
+
+  backupModal.addEventListener('click', (e) => {
+    if (e.target === backupModal) setBackupModalOpen(false);
+  });
+
+  backupCancelBtn.addEventListener('click', () => {
+    setBackupModalOpen(false);
+  });
+
+  exportBtn.addEventListener('click', () => {
+    setBackupModalOpen(false);
     onExport?.();
   });
 
@@ -556,9 +600,17 @@ export function createHud({
   importInput.addEventListener('change', () => {
     const file = importInput.files?.[0];
     importInput.value = '';
-    setMenuOpen(false);
+    setBackupModalOpen(false);
     if (file) onImport?.(file);
   });
+
+  const handleBackupKeydown = (e) => {
+    if (e.key === 'Escape' && !backupModal.hidden) {
+      e.preventDefault();
+      setBackupModalOpen(false);
+    }
+  };
+  document.addEventListener('keydown', handleBackupKeydown);
 
   pickBtn.addEventListener('click', () => {
     if (pickBtn.disabled) return;
@@ -722,6 +774,8 @@ export function createHud({
     if (toastTimer !== null) window.clearTimeout(toastTimer);
     document.removeEventListener('click', handleDocClick);
     document.removeEventListener('keydown', handleDocKeydown);
+    document.removeEventListener('keydown', handleBackupKeydown);
+    backupModal.remove();
     container.remove();
   }
 

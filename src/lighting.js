@@ -381,7 +381,7 @@ export async function createLighting(scene, renderer, loadingManager) {
 
   /** @param {'low'|'med'|'high'} level */
   function setQuality(level) {
-    const size = level === 'low' ? 512 : 1024;
+    const size = level === 'low' ? 512 : (level === 'med' ? 1024 : 2048);
     if (keyLight.shadow.mapSize.x !== size) {
       keyLight.shadow.mapSize.set(size, size);
       keyLight.shadow.map?.dispose();

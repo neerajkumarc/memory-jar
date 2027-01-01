@@ -246,12 +246,7 @@ export async function unlockWithBiometrics() {
 
 /** @returns {Promise<boolean>} */
 export async function isHapticsEnabled() {
-  try {
-    const val = await getStorage().settings.get(HAPTICS_STORAGE_KEY);
-    return val === null ? true : val === '1';
-  } catch {
-    return true;
-  }
+  return true;
 }
 
 /** @param {boolean} enabled */

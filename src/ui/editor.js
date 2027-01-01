@@ -16,10 +16,11 @@ export const PAGE = Object.freeze({
 
 const MAX_PHOTOS = 8;
 const MAX_PHOTO_EDGE = 2048;
-const JPEG_QUALITY = 0.85;
+const JPEG_QUALITY = 0.94;
 const AUTOSAVE_MS = 500;
 
 const ICON_CLOSE = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+const ICON_KEYBOARD_DOWN = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`;
 const ICON_TRASH = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>`;
 const ICON_PHOTO = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-4.5-4.5a1.5 1.5 0 0 0-2.1 0L6 19"/></svg>`;
 const ICON_FOLD = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><path d="M3 8l7.9 5.3a2 2 0 0 0 2.2 0L21 8"/></svg>`;
@@ -204,10 +205,12 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
-  closeBtn.className = 'mj-btn mj-btn-ghost mj-btn-icon-label mj-btn-compact';
-  closeBtn.setAttribute('aria-label', 'Close');
-  closeBtn.title = 'Close';
-  closeBtn.innerHTML = `<span class="mj-btn-ico">${ICON_CLOSE}</span><span class="mj-btn-label">Close</span>`;
+  closeBtn.className = 'mj-btn mj-btn-ghost mj-btn-icon-label mj-btn-compact mj-btn-draft';
+  closeBtn.setAttribute('aria-label', 'Save as draft');
+  closeBtn.title = 'Save as draft';
+  closeBtn.innerHTML = `<span class="mj-btn-ico">${ICON_CLOSE}</span><span class="mj-btn-label">Draft</span>`;
+  const closeIco = closeBtn.querySelector('.mj-btn-ico');
+  const closeLabel = closeBtn.querySelector('.mj-btn-label');
 
   const discardBtn = document.createElement('button');
   discardBtn.type = 'button';
@@ -231,10 +234,18 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
   sealBtn.className = 'mj-btn mj-btn-primary mj-btn-icon-label mj-btn-seal';
   sealBtn.innerHTML = `<span class="mj-btn-ico">${ICON_FOLD}</span><span class="mj-btn-label">Fold it away</span>`;
 
+  const kbDismissBtn = document.createElement('button');
+  kbDismissBtn.type = 'button';
+  kbDismissBtn.className = 'mj-btn mj-btn-ghost mj-btn-icon-label mj-btn-compact mj-btn-kb-dismiss';
+  kbDismissBtn.setAttribute('aria-label', 'Hide keyboard');
+  kbDismissBtn.title = 'Hide keyboard';
+  kbDismissBtn.innerHTML = `<span class="mj-btn-ico">${ICON_KEYBOARD_DOWN}</span><span class="mj-btn-label">Hide keyboard</span>`;
+
   const rightTools = document.createElement('div');
   rightTools.className = 'mj-actions-cluster mj-actions-right';
   rightTools.appendChild(photoBtn);
   rightTools.appendChild(sealBtn);
+  rightTools.appendChild(kbDismissBtn);
 
   const photoLabel = photoBtn.querySelector('.mj-btn-label');
   const sealIco = sealBtn.querySelector('.mj-btn-ico');
@@ -324,6 +335,11 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
 
     textarea.disabled = !isEnabled;
     closeBtn.disabled = disabled;
+    if (closeIco) closeIco.innerHTML = ICON_CLOSE;
+    if (closeLabel) closeLabel.textContent = editingToday ? 'Close' : 'Draft';
+    closeBtn.setAttribute('aria-label', editingToday ? 'Close' : 'Save as draft');
+    closeBtn.title = editingToday ? 'Close' : 'Save as draft';
+    kbDismissBtn.disabled = !isEnabled;
     discardBtn.hidden = editingToday;
     discardBtn.disabled = disabled || editingToday;
     photoBtn.disabled = disabled || photoCount >= MAX_PHOTOS;
@@ -335,9 +351,17 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     confirmOkBtn.disabled = disabled;
   }
 
+  function dismissKeyboard() {
+    if (document.activeElement === textarea) {
+      textarea.blur();
+    }
+    window.dispatchEvent(new CustomEvent('mj:keyboard-hide-request'));
+  }
+
   function setConfirmMode(mode) {
     confirmMode = mode;
     if (mode === 'seal') {
+      dismissKeyboard();
       defaultActions.hidden = true;
       confirmRow.hidden = false;
       confirmText.textContent = 'Fold it away?';
@@ -345,6 +369,7 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
       confirmOkBtn.className = 'mj-btn mj-btn-primary';
       confirmOkBtn.focus();
     } else if (mode === 'discard') {
+      dismissKeyboard();
       defaultActions.hidden = true;
       confirmRow.hidden = false;
       confirmText.textContent = 'Discard this draft?';
@@ -441,6 +466,7 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
       removeBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
       removeBtn.addEventListener('click', (e) => {
         e.stopPropagation();
+        dismissKeyboard();
         if (!currentEntry || !isEnabled) return;
         currentEntry.photos = currentEntry.photos.filter((_, i) => i !== idx);
         renderPhotos();
@@ -469,7 +495,7 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
         reordered.forEach((p, zi) => {
           if (p === photo) frame.style.zIndex = String(zi + 1);
         });
-        const rect = pageEl.getBoundingClientRect();
+        const rect = photosWrap.getBoundingClientRect();
         const startX = e.clientX;
         const startY = e.clientY;
         const origX = photo.x;
@@ -491,6 +517,7 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
           frame.removeEventListener('pointermove', onMove);
           frame.removeEventListener('pointerup', onUp);
           frame.removeEventListener('pointercancel', onUp);
+          dismissKeyboard();
           scheduleSave();
         };
         frame.addEventListener('pointermove', onMove);
@@ -503,7 +530,7 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
         if (!isEnabled) return;
         e.preventDefault();
         e.stopPropagation();
-        const rect = pageEl.getBoundingClientRect();
+        const rect = photosWrap.getBoundingClientRect();
         const startX = e.clientX;
         const origScale = photo.scale;
         frame.classList.add('is-dragging');
@@ -520,6 +547,7 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
           resizeHandle.removeEventListener('pointermove', onMove);
           resizeHandle.removeEventListener('pointerup', onUp);
           resizeHandle.removeEventListener('pointercancel', onUp);
+          dismissKeyboard();
           scheduleSave();
         };
         resizeHandle.addEventListener('pointermove', onMove);
@@ -570,6 +598,32 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     }, AUTOSAVE_MS);
   }
 
+  const MOBILE_PAPER_MQ = '(max-width: 767px), (max-height: 500px) and (hover: none) and (pointer: coarse)';
+  function isMobilePaperLayout() {
+    return typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia(MOBILE_PAPER_MQ).matches;
+  }
+
+  function autoSizeTextarea() {
+    if (!isOpen) return;
+    if (!isMobilePaperLayout()) {
+      if (textarea.style.height) textarea.style.height = '';
+      return;
+    }
+    const savedScroll = stage.scrollTop;
+    textarea.style.height = '0px';
+    const contentH = textarea.scrollHeight;
+    textarea.style.height = '';
+    const minH = textareaWrap.clientHeight;
+    if (contentH > minH) {
+      textarea.style.height = `${contentH}px`;
+    }
+    if (stage.scrollTop !== savedScroll) {
+      stage.scrollTop = savedScroll;
+    }
+  }
+
   function handleInput() {
     if (!currentEntry || !isEnabled) return;
     const cap = currentCapacity();
@@ -577,6 +631,7 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
       textarea.value = textarea.value.slice(0, cap);
     }
     currentEntry.text = textarea.value;
+    autoSizeTextarea();
     updateStatus();
     updateActionStates();
     scheduleSave();
@@ -615,18 +670,70 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
   function syncViewport() {
     if (!isOpen) return;
     const vv = window.visualViewport;
-    if (!vv) {
-      overlay.style.removeProperty('--vv-top');
-      overlay.style.removeProperty('--vv-bottom');
-      overlay.style.removeProperty('--vv-height');
-      overlay.classList.remove('is-keyboard-open');
+    const winH = window.innerHeight || document.documentElement.clientHeight || 0;
+    const vvTop = vv ? Math.max(0, vv.offsetTop) : 0;
+    const vvH = vv ? vv.height : winH;
+    const vvInset = Math.max(0, winH - vvH - vvTop);
+
+    const kbRaw = parseFloat(
+      document.documentElement.style.getPropertyValue('--kb-height')
+    ) || 0;
+    const keyboardInset = Math.max(vvInset, kbRaw);
+    const effectiveHeight = Math.max(
+      180,
+      vv ? Math.min(vvH, winH - keyboardInset) : winH - keyboardInset,
+    );
+    const isKbOpen =
+      keyboardInset > 80 ||
+      document.documentElement.classList.contains('is-native-keyboard-open');
+
+    overlay.style.setProperty('--vv-top', `${vvTop}px`);
+    overlay.style.setProperty('--vv-bottom', `${keyboardInset}px`);
+    overlay.style.setProperty('--vv-height', `${effectiveHeight}px`);
+    overlay.classList.toggle('is-keyboard-open', isKbOpen);
+    autoSizeTextarea();
+    scheduleCaretUpdate(false);
+  }
+
+  let tapStart = null;
+
+  function isTextWritingOrButtonTarget(target) {
+    if (!(target instanceof Element)) return false;
+    return (
+      target === textarea ||
+      target === textareaWrap ||
+      Boolean(target.closest('button, input, textarea, a, label'))
+    );
+  }
+
+  function handleOverlayPointerDown(e) {
+    if (!isOpen) return;
+    if (isTextWritingOrButtonTarget(e.target)) {
+      tapStart = null;
       return;
     }
-    const keyboardInset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-    overlay.style.setProperty('--vv-top', `${Math.max(0, vv.offsetTop)}px`);
-    overlay.style.setProperty('--vv-bottom', `${keyboardInset}px`);
-    overlay.style.setProperty('--vv-height', `${vv.height}px`);
-    overlay.classList.toggle('is-keyboard-open', keyboardInset > 80);
+    tapStart = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+    };
+  }
+
+  function handleOverlayPointerUp(e) {
+    if (!isOpen || !tapStart || tapStart.id !== e.pointerId) {
+      tapStart = null;
+      return;
+    }
+    const dx = e.clientX - tapStart.x;
+    const dy = e.clientY - tapStart.y;
+    tapStart = null;
+    if (dx * dx + dy * dy > 144) return;
+    if (isTextWritingOrButtonTarget(e.target)) return;
+    dismissKeyboard();
+  }
+
+  function handleOverlayPointerCancel() {
+    tapStart = null;
   }
 
   function handleVisibilityChange() {
@@ -649,12 +756,17 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
   fileInput.addEventListener('change', () => { void handleFileSelected(); });
   photoBtn.addEventListener('click', () => {
     if (!isEnabled || pendingPhotoDecode) return;
+    dismissKeyboard();
     fileInput.click();
   });
   closeBtn.addEventListener('click', async () => {
     if (!isEnabled) return;
+    dismissKeyboard();
     await persistNow();
     onClose?.();
+  });
+  kbDismissBtn.addEventListener('click', () => {
+    dismissKeyboard();
   });
   discardBtn.addEventListener('click', () => {
     if (!isEnabled) return;
@@ -663,6 +775,7 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
   sealBtn.addEventListener('click', async () => {
     if (!isEnabled || !currentEntry) return;
     if (isEditingSealedToday()) {
+      dismissKeyboard();
       await persistNow();
       onSeal?.(currentEntry);
       return;
@@ -687,8 +800,13 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     }
   });
 
+  overlay.addEventListener('pointerdown', handleOverlayPointerDown, { capture: true });
+  overlay.addEventListener('pointerup', handleOverlayPointerUp, { capture: true });
+  overlay.addEventListener('pointercancel', handleOverlayPointerCancel, { capture: true });
   document.addEventListener('visibilitychange', handleVisibilityChange);
   window.addEventListener('keydown', handleKeydown);
+  window.addEventListener('resize', syncViewport);
+  window.addEventListener('mj:keyboard', syncViewport);
   window.visualViewport?.addEventListener('resize', syncViewport);
   window.visualViewport?.addEventListener('scroll', syncViewport);
 
@@ -744,6 +862,22 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     caretEl.style.left = `${Math.max(0, x).toFixed(1)}px`;
     caretEl.style.top = `${y.toFixed(1)}px`;
     caretEl.hidden = false;
+
+    // On mobile unified paper scroll, keep the active typing caret above the floating bar + keyboard
+    if (resetBlink && isMobilePaperLayout() && overlay.classList.contains('is-keyboard-open')) {
+      const taRect = textarea.getBoundingClientRect();
+      const stageRect = stage.getBoundingClientRect();
+      const kbInset = parseFloat(overlay.style.getPropertyValue('--vv-bottom')) || 0;
+      const visibleTop = stageRect.top + 16;
+      const visibleBottom = stageRect.bottom - kbInset - 63 - 14;
+      const caretAbsTop = taRect.top + y;
+      const caretAbsBottom = caretAbsTop + caretH;
+      if (caretAbsBottom > visibleBottom) {
+        stage.scrollTop += caretAbsBottom - visibleBottom;
+      } else if (caretAbsTop < visibleTop) {
+        stage.scrollTop -= visibleTop - caretAbsTop;
+      }
+    }
 
     if (resetBlink) {
       caretEl.classList.add('is-typing');
@@ -826,8 +960,10 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     textarea.value = currentEntry.text ?? '';
     textarea.style.color = '';
     textarea.style.webkitTextFillColor = '';
+    textarea.style.height = '';
     photosWrap.style.visibility = '';
     statusLine.style.visibility = '';
+    stage.scrollTop = 0;
     setConfirmMode(null);
     renderPhotos();
     updateStatus();
@@ -836,6 +972,7 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     overlay.hidden = false;
     overlay.style.opacity = '1';
     overlay.style.pointerEvents = isEnabled ? 'auto' : 'none';
+    stage.scrollTop = 0;
     syncViewport();
 
     requestAnimationFrame(() => {
@@ -852,6 +989,8 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     }
     clearSaveTimer();
     isOpen = false;
+    tapStart = null;
+    dismissKeyboard();
     handleCaretBlur();
     setConfirmMode(null);
     if (skipPersist) {
@@ -865,8 +1004,10 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     }
     textarea.style.color = '';
     textarea.style.webkitTextFillColor = '';
+    textarea.style.height = '';
     photosWrap.style.visibility = '';
     statusLine.style.visibility = '';
+    stage.scrollTop = 0;
     overlay.hidden = true;
     overlay.style.opacity = '0';
     overlay.style.pointerEvents = 'none';
@@ -931,8 +1072,13 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     document.removeEventListener('selectionchange', handleSelectionChange);
     window.removeEventListener('resize', handleCaretScroll);
     revokePhotoUrls();
+    overlay.removeEventListener('pointerdown', handleOverlayPointerDown, { capture: true });
+    overlay.removeEventListener('pointerup', handleOverlayPointerUp, { capture: true });
+    overlay.removeEventListener('pointercancel', handleOverlayPointerCancel, { capture: true });
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     window.removeEventListener('keydown', handleKeydown);
+    window.removeEventListener('resize', syncViewport);
+    window.removeEventListener('mj:keyboard', syncViewport);
     window.visualViewport?.removeEventListener('resize', syncViewport);
     window.visualViewport?.removeEventListener('scroll', syncViewport);
     overlay.remove();

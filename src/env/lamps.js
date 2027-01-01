@@ -215,11 +215,11 @@ function buildLatticeLamp(maxAniso) {
       color: 0xd8d0c4,
       map: latticeTex,
       alphaTest: 0.5,
-      roughness: 0.62,
+      roughness: 0.68,
       metalness: 0.0,
       side: THREE.DoubleSide,
-      emissive: new THREE.Color(0xffd28a),
-      emissiveIntensity: 0.045,
+      emissive: new THREE.Color(0xffcf8e),
+      emissiveIntensity: 0.068,
     }),
   );
   const lanternBody = new THREE.Mesh(lanternBodyGeo, lanternBodyMat);
@@ -247,7 +247,7 @@ function buildLatticeLamp(maxAniso) {
 
   const glowCoreMat = res.mat(
     new THREE.MeshBasicMaterial({
-      color: new THREE.Color(2.6, 1.72, 0.72),
+      color: new THREE.Color(2.45, 1.82, 0.98),
       toneMapped: true,
     }),
   );
@@ -257,7 +257,7 @@ function buildLatticeLamp(maxAniso) {
 
   const diffuserMat = res.mat(
     new THREE.MeshBasicMaterial({
-      color: new THREE.Color(1.38, 0.88, 0.34),
+      color: new THREE.Color(1.36, 0.96, 0.46),
     }),
   );
   const diffuser = new THREE.Mesh(res.geo(new THREE.CylinderGeometry(0.23, 0.24, 0.62, 24)), diffuserMat);
@@ -268,21 +268,21 @@ function buildLatticeLamp(maxAniso) {
     id: 'lattice',
     group,
     lightOffset: new THREE.Vector3(0, 0.46, 0),
-    lightColor: 0xff9f42,
-    pointIntensity: 1.45,
-    spotIntensity: 4.2,
-    spotColor: 0xffb454,
+    lightColor: 0xffc072,
+    pointIntensity: 1.52,
+    spotIntensity: 2.75,
+    spotColor: 0xffcf8e,
     useLatticeMap: true,
-    glowScale: 0.95,
+    glowScale: 0.98,
     shadowScale: 0.95,
     update(_dt, flicker = 1.0) {
       const lampOn = flicker > 0.01;
       glowCore.visible = lampOn;
       diffuser.visible = lampOn;
       if (lampOn) {
-        glowCoreMat.color.setRGB(2.6 * flicker, 1.72 * flicker, 0.72 * flicker);
-        diffuserMat.color.setRGB(1.38 * flicker, 0.88 * flicker, 0.34 * flicker);
-        lanternBodyMat.emissiveIntensity = 0.045 * flicker;
+        glowCoreMat.color.setRGB(2.45 * flicker, 1.82 * flicker, 0.98 * flicker);
+        diffuserMat.color.setRGB(1.36 * flicker, 0.96 * flicker, 0.46 * flicker);
+        lanternBodyMat.emissiveIntensity = 0.068 * flicker;
       } else {
         lanternBodyMat.emissiveIntensity = 0;
       }
@@ -574,9 +574,9 @@ function buildMushroomLamp(maxAniso) {
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: pleatColorTex,
-      emissive: new THREE.Color(0xffbd75),
+      emissive: new THREE.Color(0xffc988),
       emissiveMap: pleatEmissiveTex,
-      emissiveIntensity: 0.78,
+      emissiveIntensity: 0.62,
       roughness: 0.74,
       metalness: 0.0,
       side: THREE.DoubleSide,
@@ -627,21 +627,21 @@ function buildMushroomLamp(maxAniso) {
     id: 'mushroom',
     group,
     lightOffset: new THREE.Vector3(0, 0.46, 0),
-    lightColor: 0xffb366,
-    pointIntensity: 1.55,
+    lightColor: 0xffbf7a,
+    pointIntensity: 1.48,
     spotIntensity: 0,
-    spotColor: 0xffb366,
+    spotColor: 0xffbf7a,
     useLatticeMap: false,
-    glowScale: 1.05,
+    glowScale: 1.08,
     shadowScale: 0.92,
     update(_dt, flicker = 1.0) {
       const lampOn = flicker > 0.01;
       underMesh.visible = lampOn;
       bulbMesh.material = lampOn ? bulbMat : bulbUnlitMat;
       if (lampOn) {
-        shadeMat.emissiveIntensity = 0.78 * flicker;
-        underMat.color.setRGB(1.42 * flicker, 1.04 * flicker, 0.64 * flicker);
-        bulbMat.color.setRGB(2.2 * flicker, 1.65 * flicker, 0.92 * flicker);
+        shadeMat.emissiveIntensity = 0.62 * flicker;
+        underMat.color.setRGB(1.18 * flicker, 0.88 * flicker, 0.56 * flicker);
+        bulbMat.color.setRGB(1.85 * flicker, 1.42 * flicker, 0.88 * flicker);
       } else {
         shadeMat.emissiveIntensity = 0;
       }
@@ -806,9 +806,9 @@ function buildAkariLamp(maxAniso) {
       map: colorTex,
       bumpMap: bumpTex,
       bumpScale: 0.008,
-      emissive: new THREE.Color(0xffca7a),
+      emissive: new THREE.Color(0xffd28f),
       emissiveMap: emissiveTex,
-      emissiveIntensity: 0.88,
+      emissiveIntensity: 0.68,
       roughness: 0.88,
       metalness: 0.0,
       side: THREE.DoubleSide,
@@ -923,19 +923,19 @@ function buildAkariLamp(maxAniso) {
     id: 'akari',
     group,
     lightOffset: new THREE.Vector3(0, 0.62, 0),
-    lightColor: 0xffc97d,
-    pointIntensity: 1.5,
+    lightColor: 0xffcf8b,
+    pointIntensity: 1.25,
     spotIntensity: 0,
-    spotColor: 0xffc97d,
+    spotColor: 0xffcf8b,
     useLatticeMap: false,
-    glowScale: 1.12,
+    glowScale: 1.05,
     shadowScale: 0.80,
     update(_dt, flicker = 1.0) {
       const lampOn = flicker > 0.01;
       bulb.visible = lampOn;
       if (lampOn) {
-        paperMat.emissiveIntensity = 0.88 * flicker;
-        bulbMat.color.setRGB(2.4 * flicker, 1.88 * flicker, 1.12 * flicker);
+        paperMat.emissiveIntensity = 0.68 * flicker;
+        bulbMat.color.setRGB(1.95 * flicker, 1.54 * flicker, 0.96 * flicker);
       } else {
         paperMat.emissiveIntensity = 0;
       }
@@ -1182,7 +1182,7 @@ function buildClocheLamp(maxAniso) {
       reflectivity: 0.92,
       clearcoat: 1.0,
       clearcoatRoughness: 0.04,
-      envMapIntensity: 1.45,
+      envMapIntensity: 1.15,
       depthWrite: false,
       side: THREE.FrontSide,
     }),
@@ -1214,10 +1214,10 @@ function buildClocheLamp(maxAniso) {
     id: 'cloche',
     group,
     lightOffset: new THREE.Vector3(0, 0.44, 0),
-    lightColor: 0xffc46b,
-    pointIntensity: 1.38,
+    lightColor: 0xffca7a,
+    pointIntensity: 1.15,
     spotIntensity: 0,
-    spotColor: 0xffc46b,
+    spotColor: 0xffca7a,
     useLatticeMap: false,
     glowScale: 0.92,
     shadowScale: 0.86,
@@ -1639,9 +1639,9 @@ function buildFlowerLamp(maxAniso) {
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: petalColorTex,
-      emissive: new THREE.Color(0xffbe86),
+      emissive: new THREE.Color(0xffc896),
       emissiveMap: petalEmissiveTex,
-      emissiveIntensity: 0.9,
+      emissiveIntensity: 0.66,
       roughness: 0.36,
       metalness: 0.0,
       side: THREE.DoubleSide,
@@ -1681,8 +1681,8 @@ function buildFlowerLamp(maxAniso) {
   const budMat = res.mat(
     new THREE.MeshStandardMaterial({
       color: 0xf9e4db,
-      emissive: new THREE.Color(0xffc896),
-      emissiveIntensity: 0.65,
+      emissive: new THREE.Color(0xffcfa2),
+      emissiveIntensity: 0.46,
       roughness: 0.32,
       metalness: 0.0,
     }),
@@ -1702,20 +1702,20 @@ function buildFlowerLamp(maxAniso) {
     id: 'flower',
     group,
     lightOffset,
-    lightColor: 0xffb982,
-    pointIntensity: 1.48,
+    lightColor: 0xffc492,
+    pointIntensity: 1.22,
     spotIntensity: 0,
-    spotColor: 0xffb982,
+    spotColor: 0xffc492,
     useLatticeMap: false,
-    glowScale: 0.88,
+    glowScale: 0.84,
     shadowScale: 0.74,
     update(_dt, flicker = 1.0) {
       const lampOn = flicker > 0.01;
       pearlBulb.material = lampOn ? pearlLitMat : pearlUnlitMat;
       if (lampOn) {
-        blossomMat.emissiveIntensity = 0.9 * flicker;
-        budMat.emissiveIntensity = 0.65 * flicker;
-        pearlLitMat.color.setRGB(2.3 * flicker, 1.84 * flicker, 1.2 * flicker);
+        blossomMat.emissiveIntensity = 0.66 * flicker;
+        budMat.emissiveIntensity = 0.46 * flicker;
+        pearlLitMat.color.setRGB(1.85 * flicker, 1.50 * flicker, 1.02 * flicker);
       } else {
         blossomMat.emissiveIntensity = 0;
         budMat.emissiveIntensity = 0;

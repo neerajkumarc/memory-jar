@@ -523,8 +523,9 @@ function buildPothosPlant({ maxAniso, loadingManager, uWindTime, showHanging }) 
     color: 0xffffff,
     map: potTex.colorMap,
     roughnessMap: potTex.roughnessMap,
-    roughness: 0.86,
+    roughness: 0.82,
     metalness: 0.0,
+    envMapIntensity: 0.45,
   }));
   const pot = new THREE.Mesh(potGeo, potMat);
   pot.castShadow = true;
@@ -532,7 +533,7 @@ function buildPothosPlant({ maxAniso, loadingManager, uWindTime, showHanging }) 
   group.add(pot);
 
   const soilGeo = disposer.geo(new THREE.CircleGeometry(0.52, 32));
-  const soilMat = disposer.mat(new THREE.MeshStandardMaterial({ color: 0x3b2d22, roughness: 0.98 }));
+  const soilMat = disposer.mat(new THREE.MeshStandardMaterial({ color: 0x3b2d22, roughness: 1.0 }));
   const soil = new THREE.Mesh(soilGeo, soilMat);
   soil.rotation.x = -Math.PI / 2;
   soil.position.y = 1.02;
@@ -563,7 +564,9 @@ function buildPothosPlant({ maxAniso, loadingManager, uWindTime, showHanging }) 
         const m = disposer.mat(srcM.clone());
         if (m.name?.includes('leaves')) {
           m.side = THREE.DoubleSide;
-          m.roughness = Math.max(0.42, m.roughness ?? 0.5);
+          m.roughness = Math.max(0.56, Math.min(0.72, m.roughness ?? 0.58));
+          m.envMapIntensity = 0.52;
+          if (m.color) m.color.multiplyScalar(0.92);
           if (m.map) m.map.anisotropy = Math.max(1, maxAniso || 1);
           if (m.normalMap) m.normalMap.anisotropy = Math.max(1, maxAniso || 1);
           applyWindShader(m, uWindTime, {

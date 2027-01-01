@@ -1,135 +1,56 @@
 import { STATES } from '../core/contracts.js';
 
 /**
- * Subtle tactile warm miniature icons sitting cleanly inside unified frosted ivory buttons.
- * Cohesive Memory Jar palette: honey oak, muted terracotta, antique brass, espresso ink.
+ * Crisp monochrome 1.6px-stroke HUD icons matching Liquid Glass / SF Symbols restraint.
  */
-const ICON_SHELF = `<svg class="mj-tactile-svg" viewBox="0 0 28 28" width="22" height="22" aria-hidden="true">
-  <defs>
-    <linearGradient id="mt-jar-glass" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#dfe9e4" stop-opacity="0.72"/>
-      <stop offset="30%" stop-color="#f7fbf9" stop-opacity="0.88"/>
-      <stop offset="72%" stop-color="#e3ebe6" stop-opacity="0.64"/>
-      <stop offset="100%" stop-color="#c3d0c9" stop-opacity="0.76"/>
-    </linearGradient>
-    <linearGradient id="mt-jar-lid" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#eef0f2"/>
-      <stop offset="52%" stop-color="#bcc2c8"/>
-      <stop offset="100%" stop-color="#8b9198"/>
-    </linearGradient>
-    <linearGradient id="mt-jar-twine" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#a68156"/>
-      <stop offset="50%" stop-color="#cfa977"/>
-      <stop offset="100%" stop-color="#967047"/>
-    </linearGradient>
-  </defs>
-  <!-- Glass body -->
-  <path d="M9.2 8.8h9.6c0.2 1.2 1.9 1.6 2 3.2v9.6a2.8 2.8 0 0 1-2.8 2.8h-8a2.8 2.8 0 0 1-2.8-2.8V12c0.1-1.6 1.8-2 2-3.2z" fill="url(#mt-jar-glass)" stroke="#6f756d" stroke-opacity="0.75" stroke-width="0.95" stroke-linejoin="round"/>
-  <!-- Tiny folded cream notes inside -->
-  <rect x="9.6" y="16.2" width="5.2" height="4.2" rx="0.6" transform="rotate(-14 12.2 18.3)" fill="#efe2ca" stroke="#b59d78" stroke-width="0.5"/>
-  <rect x="13.2" y="17.2" width="5.2" height="4.0" rx="0.6" transform="rotate(11 15.8 19.2)" fill="#f7eedd" stroke="#b59d78" stroke-width="0.5"/>
-  <rect x="11.4" y="14.2" width="5.0" height="3.8" rx="0.6" transform="rotate(5 13.9 16.1)" fill="#e7d6b9" stroke="#b59d78" stroke-width="0.5"/>
-  <!-- Glass sheen highlight -->
-  <path d="M9.6 12.4v8.2" stroke="#ffffff" stroke-opacity="0.8" stroke-width="1.3" stroke-linecap="round"/>
-  <!-- Brushed silver screw lid -->
-  <rect x="8.3" y="4.2" width="11.4" height="3.8" rx="1.2" fill="url(#mt-jar-lid)" stroke="#5c6166" stroke-width="0.8"/>
-  <line x1="8.8" y1="6.1" x2="19.2" y2="6.1" stroke="#6f757a" stroke-opacity="0.38" stroke-width="0.6"/>
-  <!-- Twine collar around neck -->
-  <path d="M8.6 9.3c3.4 0.8 7.4 0.8 10.8 0" fill="none" stroke="url(#mt-jar-twine)" stroke-width="1.6" stroke-linecap="round"/>
-  <path d="M16.2 9.4l1.2 1.8" fill="none" stroke="#967047" stroke-width="0.9" stroke-linecap="round"/>
+const ICON_SHELF = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <rect x="6" y="3.5" width="12" height="3.2" rx="1"/>
+  <path d="M7.2 6.7c-.2 1.3-2.6 1.7-2.6 3.6v7.3a2.9 2.9 0 0 0 2.9 2.9h9a2.9 2.9 0 0 0 2.9-2.9v-7.3c0-1.9-2.4-2.3-2.6-3.6"/>
+  <rect x="8.4" y="12.1" width="7.2" height="4.6" rx="1" stroke-width="1.4"/>
 </svg>`;
 
 function buildCalendarIconSvg() {
   const day = String(new Date().getDate());
-  return `<svg class="mj-tactile-svg" viewBox="0 0 28 28" width="22" height="22" aria-hidden="true">
-    <defs>
-      <linearGradient id="mt-cal-top" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#c9715d"/>
-        <stop offset="100%" stop-color="#9e4d3b"/>
-      </linearGradient>
-      <linearGradient id="mt-cal-pad" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#fffdf8"/>
-        <stop offset="100%" stop-color="#efe3cf"/>
-      </linearGradient>
-    </defs>
-    <rect x="4" y="5" width="20" height="19" rx="2.8" fill="url(#mt-cal-pad)" stroke="#7b634b" stroke-opacity="0.75" stroke-width="0.9"/>
-    <path d="M4 7.8a2.8 2.8 0 0 1 2.8-2.8h14.4a2.8 2.8 0 0 1 2.8 2.8V11H4V7.8z" fill="url(#mt-cal-top)"/>
-    <line x1="4" y1="11" x2="24" y2="11" stroke="#6f3023" stroke-opacity="0.45" stroke-width="0.7"/>
-    <line x1="4.5" y1="21.8" x2="23.5" y2="21.8" stroke="#cbb99e" stroke-width="0.7"/>
-    <rect x="8.5" y="3" width="2.2" height="4.2" rx="1.1" fill="#d9c6a6" stroke="#6c563f" stroke-width="0.6"/>
-    <rect x="17.3" y="3" width="2.2" height="4.2" rx="1.1" fill="#d9c6a6" stroke="#6c563f" stroke-width="0.6"/>
-    <text x="14" y="20" text-anchor="middle" fill="#3a2c21" font-family="'Cormorant Garamond', Georgia, serif" font-size="11.5" font-weight="700">${day}</text>
+  return `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="3.5" y="5" width="17" height="15.5" rx="3"/>
+    <path d="M3.5 9.5h17"/>
+    <path d="M8 3.2v3M16 3.2v3"/>
+    <text x="12" y="17.1" text-anchor="middle" fill="currentColor" stroke="none" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="8.6" font-weight="500">${day}</text>
   </svg>`;
 }
 
-const ICON_SOUND_ON = `<svg class="mj-tactile-svg" viewBox="0 0 28 28" width="22" height="22" aria-hidden="true">
-  <defs>
-    <linearGradient id="mt-brass" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#c9a36b"/>
-      <stop offset="55%" stop-color="#9c7341"/>
-      <stop offset="100%" stop-color="#6b4b26"/>
-    </linearGradient>
-    <linearGradient id="mt-cone" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#b58d58"/>
-      <stop offset="100%" stop-color="#6e4e2a"/>
-    </linearGradient>
-  </defs>
-  <rect x="4" y="10.2" width="4.8" height="7.6" rx="1.2" fill="url(#mt-brass)" stroke="#53381a" stroke-width="0.7"/>
-  <path d="M8.6 10.2L15.4 5.5c.6-.4 1.4 0 1.4.8v15.4c0 .8-.8 1.2-1.4.8l-6.8-4.7z" fill="url(#mt-cone)" stroke="#53381a" stroke-width="0.8" stroke-linejoin="round"/>
-  <path d="M9.6 10.6l5.6-3.9" stroke="#fff3d6" stroke-opacity="0.45" stroke-width="0.9" stroke-linecap="round"/>
-  <path d="M19.8 10.3a5.2 5.2 0 0 1 0 7.4" fill="none" stroke="#8a6436" stroke-width="1.8" stroke-linecap="round"/>
-  <path d="M22.8 7.6a9.2 9.2 0 0 1 0 12.8" fill="none" stroke="#8a6436" stroke-opacity="0.7" stroke-width="1.7" stroke-linecap="round"/>
+const ICON_SOUND_ON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M11 5.5L6.5 9H3.8a.8.8 0 0 0-.8.8v4.4c0 .44.36.8.8.8h2.7L11 18.5V5.5z"/>
+  <path d="M15.4 9.1a4.2 4.2 0 0 1 0 5.8"/>
+  <path d="M18.2 6.6a7.8 7.8 0 0 1 0 10.8"/>
 </svg>`;
 
-const ICON_SOUND_OFF = `<svg class="mj-tactile-svg" viewBox="0 0 28 28" width="22" height="22" aria-hidden="true">
-  <defs>
-    <linearGradient id="mt-brass-off" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#b39c80"/>
-      <stop offset="100%" stop-color="#7c6852"/>
-    </linearGradient>
-  </defs>
-  <g opacity="0.72">
-    <rect x="4" y="10.2" width="4.8" height="7.6" rx="1.2" fill="url(#mt-brass-off)" stroke="#5a4938" stroke-width="0.7"/>
-    <path d="M8.6 10.2L15.4 5.5c.6-.4 1.4 0 1.4.8v15.4c0 .8-.8 1.2-1.4.8l-6.8-4.7z" fill="url(#mt-brass-off)" stroke="#5a4938" stroke-width="0.8" stroke-linejoin="round"/>
-  </g>
-  <path d="M19.6 11.2l5.2 5.6M24.8 11.2l-5.2 5.6" fill="none" stroke="#a64f3e" stroke-width="2.1" stroke-linecap="round"/>
+const ICON_SOUND_OFF = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M11 5.5L6.5 9H3.8a.8.8 0 0 0-.8.8v4.4c0 .44.36.8.8.8h2.7L11 18.5V5.5z"/>
+  <path d="M16 9.5l5 5M21 9.5l-5 5"/>
 </svg>`;
 
-function gearPath(cx, cy, outerR, innerR, teeth, rot = 0) {
-  let d = '';
-  const step = (Math.PI * 2) / teeth;
-  for (let i = 0; i < teeth; i++) {
-    const a0 = rot + i * step;
-    const a1 = a0 + step * 0.22;
-    const a2 = a0 + step * 0.34;
-    const a3 = a0 + step * 0.62;
-    const a4 = a0 + step * 0.74;
-    const p = (r, a) => `${(cx + Math.cos(a) * r).toFixed(2)} ${(cy + Math.sin(a) * r).toFixed(2)}`;
-    d += (i === 0 ? `M${p(innerR, a0)}` : `L${p(innerR, a0)}`)
-      + `L${p(innerR, a1)}L${p(outerR, a2)}L${p(outerR, a3)}L${p(innerR, a4)}`;
-  }
-  return d + 'Z';
+const ICON_SETTINGS = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <circle cx="12" cy="12" r="3"/>
+  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+</svg>`;
+
+const ICON_CHEVRON_LEFT = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>`;
+const ICON_CHEVRON_RIGHT = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>`;
+
+// Crisp monochrome leading icons for the settings popover menu
+const MENU_ICON_ROOM = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="8" x2="6.8" y2="8"/><line x1="11.2" y1="8" x2="20" y2="8"/><circle cx="9" cy="8" r="2.2"/><line x1="4" y1="16" x2="12.8" y2="16"/><line x1="17.2" y1="16" x2="20" y2="16"/><circle cx="15" cy="16" r="2.2"/></svg>`;
+const MENU_ICON_BACKUP = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="4" rx="1"/><path d="M5 8.5v9.5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5"/><line x1="10" y1="13" x2="14" y2="13"/></svg>`;
+const MENU_ICON_PRIVACY = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2l7 2.8v5.8c0 4.5-3 7.7-7 9-4-1.3-7-4.5-7-9V6l7-2.8z"/></svg>`;
+const MENU_ICON_BELL = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 5-2 6.8-2 6.8h16s-2-1.8-2-6.8"/><path d="M10.3 19a2 2 0 0 0 3.4 0"/></svg>`;
+const MENU_ICON_LOCK = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`;
+
+function fillMenuItem(btn, iconSvg, text) {
+  btn.innerHTML = `<span class="mj-popover-ico">${iconSvg}</span><span class="mj-popover-label"></span>`;
+  const label = btn.querySelector('.mj-popover-label');
+  if (label) label.textContent = text;
+  return label;
 }
-
-const ICON_SETTINGS = `<svg class="mj-tactile-svg" viewBox="0 0 28 28" width="22" height="22" aria-hidden="true">
-  <defs>
-    <linearGradient id="mt-gear" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#c9a56e"/>
-      <stop offset="52%" stop-color="#8f6d42"/>
-      <stop offset="100%" stop-color="#5e4324"/>
-    </linearGradient>
-    <linearGradient id="mt-gear-in" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#f7efe0"/>
-      <stop offset="100%" stop-color="#ddd0ba"/>
-    </linearGradient>
-  </defs>
-  <path d="${gearPath(14, 14, 10.6, 8.1, 8, 0.2)}" fill="url(#mt-gear)" stroke="#4e361c" stroke-width="0.85" stroke-linejoin="round"/>
-  <circle cx="14" cy="14" r="4.8" fill="url(#mt-gear-in)" stroke="#5c4223" stroke-width="0.85"/>
-  <circle cx="14" cy="14" r="2.2" fill="url(#mt-gear)" stroke="#4e361c" stroke-width="0.5"/>
-</svg>`;
-
-const ICON_CHEVRON_LEFT = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>`;
-const ICON_CHEVRON_RIGHT = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>`;
 
 /**
  * Create the calm minimal HUD around the jar.
@@ -239,7 +160,7 @@ export function createHud({
   customizeBtn.type = 'button';
   customizeBtn.className = 'mj-popover-item';
   customizeBtn.setAttribute('role', 'menuitem');
-  customizeBtn.textContent = 'Customize room';
+  fillMenuItem(customizeBtn, MENU_ICON_ROOM, 'Customize room');
 
   const dividerCustomize = document.createElement('div');
   dividerCustomize.className = 'mj-popover-divider';
@@ -248,8 +169,7 @@ export function createHud({
   backupBtn.type = 'button';
   backupBtn.className = 'mj-popover-item';
   backupBtn.setAttribute('role', 'menuitem');
-  backupBtn.style.minHeight = '44px';
-  backupBtn.textContent = 'Backup';
+  fillMenuItem(backupBtn, MENU_ICON_BACKUP, 'Backup');
 
   const importInput = document.createElement('input');
   importInput.type = 'file';
@@ -301,8 +221,7 @@ export function createHud({
   privacyBtn.type = 'button';
   privacyBtn.className = 'mj-popover-item';
   privacyBtn.setAttribute('role', 'menuitem');
-  privacyBtn.style.minHeight = '44px';
-  privacyBtn.textContent = 'Privacy Policy';
+  fillMenuItem(privacyBtn, MENU_ICON_PRIVACY, 'Privacy Policy');
   privacyBtn.addEventListener('click', () => {
     setMenuOpen(false);
     import('./privacy.js').then((m) => m.openPrivacyPolicy?.()).catch(() => {});
@@ -334,13 +253,12 @@ export function createHud({
       const remBtn = document.createElement('button');
       remBtn.type = 'button';
       remBtn.className = 'mj-popover-item';
-      remBtn.style.minHeight = '44px';
-      remBtn.textContent = `Daily reminder: ${remCfg.enabled ? 'On' : 'Off'}`;
+      const remLabel = fillMenuItem(remBtn, MENU_ICON_BELL, `Daily reminder: ${remCfg.enabled ? 'On' : 'Off'}`);
 
       const timeInput = document.createElement('input');
       timeInput.type = 'time';
+      timeInput.className = 'mj-popover-time';
       timeInput.value = `${String(remCfg.hour).padStart(2, '0')}:${String(remCfg.minute).padStart(2, '0')}`;
-      timeInput.style.cssText = 'width:100%;min-height:44px;padding:6px 10px;border-radius:8px;border:1px solid rgba(46,36,27,0.18);background:#fff;color:#2e241b;font:inherit;';
       timeInput.hidden = !remCfg.enabled;
 
       remBtn.addEventListener('click', async () => {
@@ -352,7 +270,7 @@ export function createHud({
           return;
         }
         remCfg.enabled = next;
-        remBtn.textContent = `Daily reminder: ${next ? 'On' : 'Off'}`;
+        if (remLabel) remLabel.textContent = `Daily reminder: ${next ? 'On' : 'Off'}`;
         timeInput.hidden = !next;
       });
       timeInput.addEventListener('change', async () => {
@@ -364,8 +282,7 @@ export function createHud({
       const lockBtn = document.createElement('button');
       lockBtn.type = 'button';
       lockBtn.className = 'mj-popover-item';
-      lockBtn.style.minHeight = '44px';
-      lockBtn.textContent = `App lock: ${lockOn ? 'On' : 'Off'}`;
+      const lockLabel = fillMenuItem(lockBtn, MENU_ICON_LOCK, `App lock: ${lockOn ? 'On' : 'Off'}`);
       lockBtn.addEventListener('click', async () => {
         const next = !lockOn;
         if (next) {
@@ -377,7 +294,7 @@ export function createHud({
         }
         lockOn = next;
         await features.setAppLockEnabled?.(next);
-        lockBtn.textContent = `App lock: ${next ? 'On' : 'Off'}`;
+        if (lockLabel) lockLabel.textContent = `App lock: ${next ? 'On' : 'Off'}`;
       });
 
       popover.append(remBtn, timeInput, lockBtn);

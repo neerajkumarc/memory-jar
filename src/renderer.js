@@ -26,9 +26,9 @@ export function createRenderer(canvas) {
   renderer.setSize(window.innerWidth, window.innerHeight, false);
 
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  // Default to NeutralToneMapping to keep pastel & oak hues true
-  renderer.toneMapping = THREE.NeutralToneMapping;
-  renderer.toneMappingExposure = 0.88;
+  // AgX rolls off bright highlights (silver lid, lantern core, window edge) organically without clipping or hue shift
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMappingExposure = 0.98;
 
   // Bake shadows statically — only re-render when the lid opens/closes or a note drops!
   renderer.shadowMap.enabled = true;

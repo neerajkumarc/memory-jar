@@ -20,7 +20,7 @@ function createLanternLatticeMap() {
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, size, size);
 
-  // Soft warm radial envelope
+  // Soft radial candle-amber envelope with delicate carved stoneware petal falloff
   ctx.save();
   ctx.translate(cx, cy);
   const drawPetalRing = (count, r, len, wid, rotOffset, alpha) => {
@@ -29,10 +29,10 @@ function createLanternLatticeMap() {
       ctx.save();
       ctx.rotate(a);
       ctx.translate(0, -r);
-      const grad = ctx.createRadialGradient(0, 0, len * 0.05, 0, 0, len);
-      grad.addColorStop(0, `rgba(255, 224, 162, ${alpha})`);
-      grad.addColorStop(0.55, `rgba(255, 198, 120, ${alpha * 0.72})`);
-      grad.addColorStop(1, 'rgba(255, 180, 90, 0)');
+      const grad = ctx.createRadialGradient(0, 0, len * 0.08, 0, 0, len);
+      grad.addColorStop(0, `rgba(255, 232, 190, ${alpha})`);
+      grad.addColorStop(0.45, `rgba(255, 214, 152, ${alpha * 0.56})`);
+      grad.addColorStop(1, 'rgba(255, 200, 128, 0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.ellipse(0, 0, wid, len, 0, 0, Math.PI * 2);
@@ -41,10 +41,10 @@ function createLanternLatticeMap() {
     }
   };
 
-  drawPetalRing(6, size * 0.075, size * 0.09, size * 0.045, 0, 0.95);
-  drawPetalRing(10, size * 0.19, size * 0.11, size * 0.052, 0.25, 0.85);
-  drawPetalRing(12, size * 0.31, size * 0.11, size * 0.048, 0.1, 0.55);
-  drawPetalRing(14, size * 0.41, size * 0.09, size * 0.04, 0.35, 0.25);
+  drawPetalRing(6, size * 0.068, size * 0.072, size * 0.032, 0, 0.72);
+  drawPetalRing(10, size * 0.175, size * 0.082, size * 0.034, 0.25, 0.58);
+  drawPetalRing(12, size * 0.295, size * 0.078, size * 0.030, 0.1, 0.34);
+  drawPetalRing(14, size * 0.40, size * 0.062, size * 0.024, 0.35, 0.14);
 
   ctx.restore();
 
@@ -63,10 +63,10 @@ function createLanternGlowTexture() {
   const ctx = c.getContext('2d');
   const cx = size * 0.5;
   const g = ctx.createRadialGradient(cx, cx, 0, cx, cx, cx);
-  g.addColorStop(0.0, 'rgba(255, 232, 180, 0.85)');
-  g.addColorStop(0.28, 'rgba(255, 182, 92, 0.42)');
-  g.addColorStop(0.62, 'rgba(255, 150, 58, 0.14)');
-  g.addColorStop(1.0, 'rgba(255, 140, 48, 0)');
+  g.addColorStop(0.0, 'rgba(255, 236, 198, 0.72)');
+  g.addColorStop(0.28, 'rgba(255, 200, 128, 0.32)');
+  g.addColorStop(0.62, 'rgba(255, 178, 96, 0.09)');
+  g.addColorStop(1.0, 'rgba(255, 168, 86, 0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(c);
@@ -117,20 +117,20 @@ export async function createLighting(scene, renderer, loadingManager) {
     environment = envRT.texture;
 
     scene.environment = environment;
-    scene.environmentIntensity = 0.56;
+    scene.environmentIntensity = 0.54;
     scene.environmentRotation = new THREE.Euler(0, Math.PI * 0.62, 0);
 
     hdrTex.dispose();
     pmrem.dispose();
   } catch (err) {
     console.warn('[lighting] HDRI load failed, using warm fallback', err);
-    scene.background = new THREE.Color(0xe6d6c3);
+    scene.background = new THREE.Color(0xe4dcd1);
   }
 
-  scene.background = new THREE.Color(0xdccbbc);
+  scene.background = new THREE.Color(0xdcd1c4);
 
   // 1) Key light: low golden-hour sun streaming from back-left through the window (1024 crisp static shadow map)
-  const keyLight = new THREE.DirectionalLight(0xffb56b, 2.55);
+  const keyLight = new THREE.DirectionalLight(0xffbe7a, 2.80);
   keyLight.name = 'goldenHourKey';
   keyLight.position.set(-4.8, 2.85, -2.6);
   keyLight.target.position.set(0.35, 0.35, 0.25);
@@ -148,13 +148,13 @@ export async function createLighting(scene, renderer, loadingManager) {
   scene.add(keyLight);
   scene.add(keyLight.target);
 
-  // 2) Fill: soft cool-blue sky / warm light-oak bounce
-  const hemiLight = new THREE.HemisphereLight(0xd8e6f6, 0xb08a62, 0.44);
+  // 2) Fill: crisp cool sky / deeper honey-oak bounce for grounded warm-vs-cool contrast
+  const hemiLight = new THREE.HemisphereLight(0xc9dcf0, 0x8c6d4e, 0.36);
   hemiLight.name = 'skyOakFill';
   scene.add(hemiLight);
 
   // 3) Lightweight Directional window glow (replaces expensive per-pixel LTC RectAreaLight)
-  const windowLight = new THREE.DirectionalLight(0xffe4c2, 0.52);
+  const windowLight = new THREE.DirectionalLight(0xffe9cf, 0.46);
   windowLight.name = 'windowGlowFill';
   windowLight.position.set(-1.6, 2.35, -3.2);
   windowLight.target.position.set(0.15, 0.75, 1.0);
@@ -163,7 +163,7 @@ export async function createLighting(scene, renderer, loadingManager) {
   scene.add(windowLight.target);
 
   // 4) Soft front-right fill bounce so notes inside the jar stay luminous & dimensional
-  const frontFill = new THREE.DirectionalLight(0xfff0da, 0.24);
+  const frontFill = new THREE.DirectionalLight(0xfff4e6, 0.26);
   frontFill.name = 'frontBounceFill';
   frontFill.position.set(2.8, 2.1, 4.6);
   frontFill.target.position.set(0, 0.75, 0);
@@ -171,8 +171,8 @@ export async function createLighting(scene, renderer, loadingManager) {
   scene.add(frontFill);
   scene.add(frontFill.target);
 
-  // 5) Crisp rim highlight tracing the jar shoulders and brushed silver lid edges
-  const rimLight = new THREE.DirectionalLight(0xffe0b2, 0.65);
+  // 5) Restrained rim highlight tracing the jar shoulders without blowing out the brushed silver lid
+  const rimLight = new THREE.DirectionalLight(0xffe8c8, 0.38);
   rimLight.name = 'jarRimLight';
   rimLight.position.set(-2.4, 3.4, -3.6);
   rimLight.target.position.set(0, 1.25, 0);
@@ -180,16 +180,16 @@ export async function createLighting(scene, renderer, loadingManager) {
   scene.add(rimLight);
   scene.add(rimLight.target);
 
-  // 6) Lantern warm interior PointLight + lattice SpotLight.map projected onto right plaster wall
+  // 6) Lantern warm interior PointLight + subtle lattice SpotLight.map projected onto right plaster wall
   const lanternBasePos = new THREE.Vector3(2.38, 1.10, -0.78);
-  const lanternPoint = new THREE.PointLight(0xff9f42, 1.45, 4.2, 2.0);
+  const lanternPoint = new THREE.PointLight(0xffc072, 1.52, 4.2, 1.9);
   lanternPoint.name = 'lanternPointLight';
   lanternPoint.position.copy(lanternBasePos);
   lanternPoint.castShadow = false;
   scene.add(lanternPoint);
 
   const latticeMap = createLanternLatticeMap();
-  const lanternSpot = new THREE.SpotLight(0xffb454, 4.2, 4.4, Math.PI * 0.40, 0.48, 1.6);
+  const lanternSpot = new THREE.SpotLight(0xffcf8e, 2.75, 4.4, Math.PI * 0.38, 0.72, 1.7);
   lanternSpot.name = 'lanternLatticeSpot';
   lanternSpot.position.set(lanternBasePos.x + 0.02, lanternBasePos.y + 0.05, lanternBasePos.z + 0.02);
   lanternSpot.target.position.set(lanternBasePos.x + 0.35, lanternBasePos.y + 0.62, -2.55);
@@ -198,8 +198,8 @@ export async function createLighting(scene, renderer, loadingManager) {
   scene.add(lanternSpot);
   scene.add(lanternSpot.target);
 
-  // Second softer side projection casting crisp warm scallops onto the cream wall column
-  const lanternSpotSide = new THREE.SpotLight(0xffab48, 2.8, 3.8, Math.PI * 0.34, 0.52, 1.6);
+  // Second softer side projection casting gentle warm candle wash onto the cream wall column
+  const lanternSpotSide = new THREE.SpotLight(0xffc886, 1.32, 3.8, Math.PI * 0.34, 0.76, 1.7);
   lanternSpotSide.name = 'lanternLatticeSideSpot';
   lanternSpotSide.position.set(lanternBasePos.x - 0.04, lanternBasePos.y + 0.08, lanternBasePos.z);
   lanternSpotSide.target.position.set(lanternBasePos.x - 1.05, lanternBasePos.y + 0.45, -2.35);
@@ -211,7 +211,7 @@ export async function createLighting(scene, renderer, loadingManager) {
   let lanternPointBaseIntensity = lanternPoint.intensity;
   let lanternSpotBaseIntensity = lanternSpot.intensity;
   let lanternSideBaseIntensity = lanternSpotSide.intensity;
-  const LATTICE_SIDE_RATIO = 2.8 / 4.2;
+  const LATTICE_SIDE_RATIO = 1.32 / 2.75;
 
   // Fake additive halo sprite for low tier (replaces UnrealBloomPass at near-zero GPU cost)
   const glowTex = createLanternGlowTexture();
@@ -220,7 +220,7 @@ export async function createLighting(scene, renderer, loadingManager) {
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     transparent: true,
-    opacity: 0.85,
+    opacity: 0.58,
   });
   const lanternGlowSprite = new THREE.Sprite(glowMat);
   lanternGlowSprite.name = 'lanternGlowSprite';
@@ -253,7 +253,7 @@ export async function createLighting(scene, renderer, loadingManager) {
     lanternPoint.intensity = lanternPointBaseIntensity * f;
     lanternSpot.intensity = lanternSpotBaseIntensity * f;
     lanternSpotSide.intensity = lanternSideBaseIntensity * (f === 0 ? 0 : Math.max(0, f * (0.97 + (f - lanternLevel) * 0.25)));
-    glowMat.opacity = Math.max(0, Math.min(1, 0.85 * f));
+    glowMat.opacity = Math.max(0, Math.min(1, 0.58 * f));
     return f;
   }
 
@@ -355,7 +355,7 @@ export async function createLighting(scene, renderer, loadingManager) {
         lanternSpot.color.setHex(cfg.spotColor);
         lanternSpotSide.color.setHex(cfg.spotColor);
       }
-      const spotInt = typeof cfg.spotIntensity === 'number' ? cfg.spotIntensity : 4.2;
+      const spotInt = typeof cfg.spotIntensity === 'number' ? cfg.spotIntensity : 2.75;
       lanternSpotBaseIntensity = spotInt;
       lanternSideBaseIntensity = spotInt * LATTICE_SIDE_RATIO;
     } else {
@@ -376,7 +376,7 @@ export async function createLighting(scene, renderer, loadingManager) {
     lanternPoint.intensity = lanternPointBaseIntensity * f;
     lanternSpot.intensity = lanternSpotBaseIntensity * f;
     lanternSpotSide.intensity = lanternSideBaseIntensity * f;
-    glowMat.opacity = Math.max(0, Math.min(1, 0.85 * f));
+    glowMat.opacity = Math.max(0, Math.min(1, 0.58 * f));
   }
 
   /** @param {'low'|'med'|'high'} level */

@@ -355,12 +355,12 @@ function paintYearTagCanvas(canvas, { year, count, isActive, isFuture }) {
   ctx.arc(w / 2, h * 0.115, 13, 0, Math.PI * 2);
   ctx.fill();
 
-  // Year (bold handwritten Caveat)
+  // Year (handwritten Caveat, using real bundled weight 500 — no synthetic faux-bold)
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#2d241c';
-  ctx.font = '700 184px "Caveat", cursive';
+  ctx.fillStyle = '#2a211a';
+  ctx.font = '500 188px "Caveat", cursive';
   ctx.fillText(String(year), w / 2, h * 0.40, w * 0.86);
 
   // Subtitle: "Memories"
@@ -404,7 +404,7 @@ function paintYearTagCanvas(canvas, { year, count, isActive, isFuture }) {
     : (count > 0 ? `${count} ${count === 1 ? 'note' : 'notes'}` : 'Empty jar');
 
   ctx.fillStyle = isFuture ? '#4d6149' : (isActive ? '#6d4c14' : '#574636');
-  ctx.font = '600 40px "Caveat", cursive';
+  ctx.font = '500 42px "Caveat", cursive';
   ctx.fillText(labelText, w / 2, pillY + 2, pillW * 0.88);
   ctx.restore();
 }
@@ -1448,9 +1448,9 @@ export function createCupboard(scene, renderer, opts = {}) {
     fontRefreshScheduled = true;
     Promise.allSettled([
       document.fonts.ready,
-      document.fonts.load('700 184px "Caveat"'),
+      document.fonts.load('500 188px "Caveat"'),
       document.fonts.load('500 84px "Caveat"'),
-      document.fonts.load('600 40px "Caveat"'),
+      document.fonts.load('500 42px "Caveat"'),
     ]).then(() => {
       if (disposed) return;
       for (const entry of jarEntries) {

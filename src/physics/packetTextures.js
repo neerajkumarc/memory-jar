@@ -126,10 +126,10 @@ function buildPacketMaps() {
       const n = fbm(u * 2.5, v * 2.5);
       const grain = (rng() - 0.5) * 0.14;
 
-      // Subtle paper rag base (warm uncoated cotton, NOT stark white)
-      let baseR = 228 + (n - 0.5) * 18 + grain * 20;
-      let baseG = 216 + (n - 0.5) * 17 + grain * 18;
-      let baseB = 194 + (n - 0.5) * 16 + grain * 16;
+      // Subtle paper rag base (luminous warm uncoated cotton, stays crisp inside clear glass)
+      let baseR = 236 + (n - 0.5) * 16 + grain * 18;
+      let baseG = 227 + (n - 0.5) * 15 + grain * 16;
+      let baseB = 210 + (n - 0.5) * 14 + grain * 15;
 
       // True uncoated matte roughness: 0.72..0.92
       let rough = 0.84 + (n - 0.5) * 0.08 + grain * 0.12;

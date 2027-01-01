@@ -137,14 +137,16 @@ function createCircularAnisotropyMap() {
     for (let x = 0; x < size; x++) {
       const dx = x - cx;
       const dy = y - cy;
-      const len = Math.hypot(dx, dy) || 1;
-      // Tangent vector perpendicular to radius -> concentric circular brush lines
-      const tx = -dy / len;
-      const ty = dx / len;
+      const len = Math.hypot(dx, dy);
+      // Tangent vector perpendicular to radius -> concentric circular brush lines.
+      // Fade strength smoothly to 0 at the disc center so bilinear filtering never normalizes (0,0).
+      const tx = len > 0.001 ? -dy / len : 1.0;
+      const ty = len > 0.001 ? dx / len : 0.0;
+      const strength = Math.min(1, len / 12);
       const idx = (y * size + x) * 4;
       d[idx] = Math.round((tx * 0.5 + 0.5) * 255);
       d[idx + 1] = Math.round((ty * 0.5 + 0.5) * 255);
-      d[idx + 2] = 255; // full anisotropy strength in B channel
+      d[idx + 2] = Math.round(strength * 255);
       d[idx + 3] = 255;
     }
   }
@@ -292,7 +294,7 @@ function createJarBaseDecals() {
     map: shadowTex,
     transparent: true,
     depthWrite: false,
-    opacity: 0.92,
+    opacity: 0.94,
   });
   const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
   shadowMesh.position.y = 0.002;
@@ -326,7 +328,7 @@ function createJarBaseDecals() {
     map: causticTex,
     transparent: true,
     depthWrite: false,
-    opacity: 0.34,
+    opacity: 0.20,
     blending: THREE.AdditiveBlending,
   });
   const causticMesh = new THREE.Mesh(causticGeo, causticMat);
@@ -411,11 +413,11 @@ async function createKraftTagCanvas(year) {
   ctx.lineWidth = 22;
   ctx.strokeRect(0, 0, w, h);
 
-  // Soft warm charcoal-sepia cursive text matching the note handwriting font ("Caveat")
+  // Soft espresso-sepia cursive text matching the note handwriting font ("Caveat")
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#2f2720';
+  ctx.fillStyle = '#2a211a';
 
   const yearLabel = String(year ?? '').trim();
   if (yearLabel) {
@@ -431,7 +433,7 @@ async function createKraftTagCanvas(year) {
 
   // Slightly arched hand-drawn underline
   const underY = yearLabel ? 0.685 : 0.65;
-  ctx.strokeStyle = '#2f2720';
+  ctx.strokeStyle = '#2a211a';
   ctx.lineWidth = 10;
   ctx.lineCap = 'round';
   ctx.beginPath();
@@ -474,20 +476,20 @@ export function createJar(loadingManager, opts = {}) {
   const glassMaterial = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     metalness: 0.0,
-    roughness: 0.13, // multiplied by ~0.23 base roughnessMap -> ~0.03 effective clean glass
+    roughness: 0.14, // multiplied by ~0.23 base roughnessMap -> ~0.032 effective clean glass
     roughnessMap: glassRoughnessMap,
     normalMap: glassNormalMap,
-    normalScale: new THREE.Vector2(0.015, 0.015), // very subtle hand-blown waviness
+    normalScale: new THREE.Vector2(0.012, 0.012), // very subtle hand-blown waviness
     transmission: 1.0,
     ior: 1.5,
     thickness: 0.045,
-    attenuationColor: new THREE.Color(0xe7f5ec), // faint authentic soda-lime green edge tint
-    attenuationDistance: 4.8, // long distance keeps interior crisp & bright, zero brown liquid look!
+    attenuationColor: new THREE.Color(0xeef8f2), // crisp faint soda-lime green edge tint
+    attenuationDistance: 8.5, // keeps interior luminous & true to paper color
     specularIntensity: 1.0,
     specularColor: new THREE.Color(0xffffff),
-    clearcoat: 0.42,
-    clearcoatRoughness: 0.03,
-    envMapIntensity: 1.25,
+    clearcoat: 0.35,
+    clearcoatRoughness: 0.045,
+    envMapIntensity: 1.05,
     transparent: false,
     side: THREE.FrontSide,
   });
@@ -527,35 +529,33 @@ export function createJar(loadingManager, opts = {}) {
   const silverKnurlColor = createSilverKnurlColorMap();
 
   const lidTopMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(0xc5c9ce),
+    color: new THREE.Color(0xbec3c8),
     metalness: 1.0,
-    roughness: 0.28,
+    roughness: 0.36,
     roughnessMap: silverRadialRough,
-    anisotropy: 0.9,
+    anisotropy: 0.62,
     anisotropyMap: anisoMap,
-    envMapIntensity: 0.95,
-    clearcoat: 0.08,
-    clearcoatRoughness: 0.28,
+    envMapIntensity: 0.58,
   });
 
   const lidSkirtMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(0xc0c5ca),
+    color: new THREE.Color(0xb8bdc2),
     metalness: 1.0,
-    roughness: 0.29,
+    roughness: 0.36,
     roughnessMap: silverSkirtRough,
-    anisotropy: 0.65,
-    envMapIntensity: 0.92,
+    anisotropy: 0.56,
+    envMapIntensity: 0.60,
   });
 
   const lidKnurlMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(0xc8cdd2),
+    color: new THREE.Color(0xc0c5ca),
     map: silverKnurlColor,
     metalness: 1.0,
-    roughness: 0.30,
+    roughness: 0.36,
     roughnessMap: silverSkirtRough,
     bumpMap: knurlBump,
-    bumpScale: 0.016,
-    envMapIntensity: 0.95,
+    bumpScale: 0.015,
+    envMapIntensity: 0.66,
   });
 
   const gasketMat = new THREE.MeshStandardMaterial({
@@ -636,16 +636,16 @@ export function createJar(loadingManager, opts = {}) {
   const twineRough = loadTwineTex('/assets/twine/twine_rough_1k.jpg', false);
 
   const twineMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(0xb89a70),
+    color: new THREE.Color(0xa88b64),
     map: twineDiff,
     normalMap: twineNor,
-    normalScale: new THREE.Vector2(2.6, 2.6),
+    normalScale: new THREE.Vector2(2.2, 2.2),
     roughnessMap: twineRough,
-    roughness: 0.96,
+    roughness: 0.97,
     metalness: 0.0,
-    sheen: 0.42,
-    sheenRoughness: 0.92,
-    sheenColor: new THREE.Color(0xe6d4b6),
+    sheen: 0.32,
+    sheenRoughness: 0.94,
+    sheenColor: new THREE.Color(0xdcc8a8),
   });
 
   // 3 irregular wraps seated snugly around lower neck (y = 1.56..1.66, cleanly below silver lid!)
@@ -977,10 +977,10 @@ export function createJar(loadingManager, opts = {}) {
       glassMaterial.opacity = 1.0;
       glassMaterial.depthWrite = true;
       glassMaterial.premultipliedAlpha = false;
-      glassMaterial.envMapIntensity = 1.0;
-      glassMaterial.clearcoat = 0.42;
-      glassMaterial.clearcoatRoughness = 0.08;
-      glassMaterial.roughness = 0.045;
+      glassMaterial.envMapIntensity = 1.05;
+      glassMaterial.clearcoat = 0.35;
+      glassMaterial.clearcoatRoughness = 0.045;
+      glassMaterial.roughness = 0.14;
     }
     glassMaterial.needsUpdate = true;
   }

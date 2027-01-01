@@ -8,14 +8,16 @@ import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 
-/** Subtle warm golden-hour vignette & anti-banding grain after tone mapping */
+/** Subtle warm photographic grade, light vignette, and anti-banding grain after tone mapping */
 const WarmGradeVignetteShader = {
   uniforms: {
     tDiffuse: { value: null },
     uTime: { value: 0 },
-    uVignette: { value: 0.16 },
-    uGrain: { value: 0.009 },
-    uWarmth: { value: 0.028 },
+    uVignette: { value: 0.115 },
+    uGrain: { value: 0.0055 },
+    uWarmth: { value: 0.015 },
+    uContrast: { value: 1.075 },
+    uSaturation: { value: 1.07 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -30,6 +32,8 @@ const WarmGradeVignetteShader = {
     uniform float uVignette;
     uniform float uGrain;
     uniform float uWarmth;
+    uniform float uContrast;
+    uniform float uSaturation;
     varying vec2 vUv;
 
     float hash12(vec2 p) {
@@ -41,22 +45,32 @@ const WarmGradeVignetteShader = {
     void main() {
       vec4 texel = texture2D(tDiffuse, vUv);
       vec3 c = texel.rgb;
+      // Guard against any non-finite HDR pixel reaching the post-grade pass
+      c.r = (c.r >= 0.0 && c.r <= 65000.0) ? c.r : 0.0;
+      c.g = (c.g >= 0.0 && c.g <= 65000.0) ? c.g : 0.0;
+      c.b = (c.b >= 0.0 && c.b <= 65000.0) ? c.b : 0.0;
 
-      // Delicate warm golden-hour balance (preserves pastel hues & true whites)
+      // Subtle midtone separation & natural film saturation to balance AgX's gentle roll-off
+      c = clamp((c - 0.45) * uContrast + 0.45, 0.0, 1.0);
+      float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      c = mix(vec3(luma), c, uSaturation);
+
+      // Restrained warm film balance (restores honey-oak depth without salmon shift)
       c.r *= 1.0 + uWarmth;
-      c.g *= 1.0 + uWarmth * 0.35;
-      c.b *= 1.0 - uWarmth * 0.45;
+      c.g *= 1.0 + uWarmth * 0.30;
+      c.b *= 1.0 - uWarmth * 0.42;
 
-      // Soft wide vignette
+      // Soft wide photographic lens vignette
       vec2 d = vUv - 0.5;
-      float vig = 1.0 - uVignette * smoothstep(0.32, 0.95, dot(d, d) * 1.85);
+      float vig = 1.0 - uVignette * smoothstep(0.36, 1.0, dot(d, d) * 1.75);
       c *= vig;
 
-      // Micro monochrome film grain to prevent sky/wall banding
+      // Fine monochrome film grain to prevent sky/wall banding
       float n = hash12(vUv * 1024.0 + fract(uTime * 0.11) * 17.0) - 0.5;
       c += vec3(n * uGrain);
 
-      gl_FragColor = vec4(max(c, vec3(0.0)), texel.a);
+      // WebGL canvas is opaque; always emit alpha = 1.0 so no bad texel turns transparent
+      gl_FragColor = vec4(clamp(c, vec3(0.0), vec3(1.0)), 1.0);
     }
   `,
 };
@@ -124,13 +138,29 @@ export function createPostProcessing(renderer, scene, camera) {
     composer.addPass(bokehPass);
   }
 
-  // Soft high-threshold bloom (+30% resolution for cleaner glints)
+  // Ultra-restrained high-threshold bloom: zero rim sparkle pinpoints on the brushed silver lid.
+  // Round bloom base resolution to even dimensions and guard high-pass input against HalfFloat NaN/Inf
+  // (a single NaN in the 5-mip separable blur otherwise wipes the entire canvas to [0,0,0,0]).
+  const bloomW = Math.max(32, Math.floor(width * 0.43) & ~1);
+  const bloomH = Math.max(32, Math.floor(height * 0.43) & ~1);
   const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(Math.max(1, Math.floor(width * 0.43)), Math.max(1, Math.floor(height * 0.43))),
-    0.075,
-    0.34,
-    1.55,
+    new THREE.Vector2(bloomW, bloomH),
+    0.022,
+    0.20,
+    3.4,
   );
+  const hpMat = bloomPass.materialHighPassFilter;
+  if (hpMat && typeof hpMat.fragmentShader === 'string') {
+    hpMat.fragmentShader = hpMat.fragmentShader.replace(
+      'vec4 texel = texture2D( tDiffuse, vUv );',
+      `vec4 texel = texture2D( tDiffuse, vUv );
+      texel.r = ( texel.r >= 0.0 && texel.r <= 65000.0 ) ? min( texel.r, 12.0 ) : 0.0;
+      texel.g = ( texel.g >= 0.0 && texel.g <= 65000.0 ) ? min( texel.g, 12.0 ) : 0.0;
+      texel.b = ( texel.b >= 0.0 && texel.b <= 65000.0 ) ? min( texel.b, 12.0 ) : 0.0;
+      texel.a = 1.0;`,
+    );
+    hpMat.needsUpdate = true;
+  }
   composer.addPass(bloomPass);
 
   const outputPass = new OutputPass();
@@ -172,7 +202,10 @@ export function createPostProcessing(renderer, scene, camera) {
     composer.setPixelRatio(renderer.getPixelRatio());
     composer.setSize(sw, sh);
     gtaoPass.setSize?.(sw, sh);
-    bloomPass.resolution.set(Math.max(1, Math.floor(sw * 0.43)), Math.max(1, Math.floor(sh * 0.43)));
+    const bw = Math.max(32, Math.floor(sw * 0.43) & ~1);
+    const bh = Math.max(32, Math.floor(sh * 0.43) & ~1);
+    bloomPass.resolution.set(bw, bh);
+    bloomPass.setSize(bw, bh);
     if (smaaPass.enabled) smaaPass.setSize(sw, sh);
   }
 

@@ -623,13 +623,13 @@ function createYellowPencilProp(shadowTex) {
   const r = 0.036;
   const bodyLen = 1.18;
 
-  // Hexagonal yellow-ochre lacquer barrel matching Image 2
+  // Hexagonal honey-yellow lacquer barrel
   const bodyGeo = new THREE.CylinderGeometry(r, r, bodyLen, 6);
   bodyGeo.rotateZ(Math.PI / 2);
   const bodyMat = new THREE.MeshStandardMaterial({
-    color: 0xd6a64d,
-    roughness: 0.40,
-    metalness: 0.04,
+    color: 0xcda04e,
+    roughness: 0.34,
+    metalness: 0.05,
   });
   const body = new THREE.Mesh(bodyGeo, bodyMat);
   body.castShadow = true;
@@ -673,9 +673,9 @@ function createYellowPencilProp(shadowTex) {
   ferruleGeo.rotateZ(Math.PI / 2);
   ferruleGeo.translate(bodyLen / 2 + fLen / 2, 0, 0);
   const ferruleMat = new THREE.MeshStandardMaterial({
-    color: 0xc9a85d,
-    roughness: 0.28,
-    metalness: 0.90,
+    color: 0xbc9b56,
+    roughness: 0.30,
+    metalness: 0.88,
   });
   const ferruleParts = [ferruleGeo];
   const ringGeo = new THREE.TorusGeometry(r * 1.045, 0.004, 8, 20);
@@ -696,8 +696,8 @@ function createYellowPencilProp(shadowTex) {
   eraserGeo.rotateZ(Math.PI / 2);
   eraserGeo.translate(bodyLen / 2 + fLen + eLen / 2 - 0.006, 0, 0);
   const eraserMat = new THREE.MeshStandardMaterial({
-    color: 0xdb969c,
-    roughness: 0.92,
+    color: 0xc9888c,
+    roughness: 0.94,
     metalness: 0.0,
   });
   const eraser = new THREE.Mesh(eraserGeo, eraserMat);
@@ -779,18 +779,18 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
     deskGeo.setAttribute('uv1', deskGeo.attributes.uv.clone());
   }
   const deskMat = new THREE.MeshPhysicalMaterial({
-    color: 0xf4e3cc, // warm sunlit light oak satin tint
+    color: 0xe8caa4, // rich warm honey-oak satin depth (no chalky wash or cool lavender reflection)
     map: oakDiff,
     normalMap: oakNor,
-    normalScale: new THREE.Vector2(0.52, 0.52),
+    normalScale: new THREE.Vector2(0.48, 0.48),
     roughnessMap: oakRough,
-    roughness: 0.62,
+    roughness: 0.64,
     metalness: 0.0,
     aoMap: oakAo,
-    aoMapIntensity: 0.55,
-    clearcoat: 0.14,
-    clearcoatRoughness: 0.42,
-    envMapIntensity: 0.65,
+    aoMapIntensity: 0.78,
+    clearcoat: 0.05,
+    clearcoatRoughness: 0.52,
+    envMapIntensity: 0.30,
   });
   const desk = new THREE.Mesh(deskGeo, deskMat);
   desk.name = 'lightOakDesk';
@@ -803,11 +803,11 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
   const drawerDiff = cfgTex(oakDiff.clone(), 2.0, 1.5, maxAniso, true, 0);
   drawerDiff.needsUpdate = true;
   const drawerMat = new THREE.MeshStandardMaterial({
-    color: 0xdcc3a4,
+    color: 0xd4bc9c,
     map: drawerDiff,
     normalMap: oakNor,
     normalScale: new THREE.Vector2(0.35, 0.35),
-    roughness: 0.72,
+    roughness: 0.68,
     metalness: 0.0,
   });
   const apronZ = deskFrontZ - 0.14;
@@ -837,10 +837,10 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
   // ---- 2) Recessed White Window Frame + Right Cream Plaster Wall ----
   const wallZ = -1.78;
   const whiteFrameMat = new THREE.MeshStandardMaterial({
-    color: 0xf1eee8,
-    roughness: 0.62,
+    color: 0xf0ede6,
+    roughness: 0.56,
     metalness: 0.0,
-    envMapIntensity: 0.55,
+    envMapIntensity: 0.48,
   });
   const gasketMat = new THREE.MeshStandardMaterial({
     color: 0x2e2e30,
@@ -851,9 +851,9 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
     color: 0xffffff,
     map: plaster.colorMap,
     roughnessMap: plaster.roughnessMap,
-    roughness: 0.92,
+    roughness: 0.94,
     metalness: 0.0,
-    envMapIntensity: 0.35,
+    envMapIntensity: 0.28,
   });
 
   // Window opening bounds: left of x = +0.58 so portrait & landscape both frame it naturally
@@ -1029,29 +1029,29 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
   booksGroup.name = 'stackedBooks';
 
   const pagesTex = createBookPagesTexture(maxAniso);
-  const clothBottom = createBookClothTextures('#d7cbb8', 7011, maxAniso);
-  const clothTop = createBookClothTextures('#eae2d3', 7022, maxAniso);
+  const clothBottom = createBookClothTextures('#c8b9a3', 7011, maxAniso);
+  const clothTop = createBookClothTextures('#ece5d8', 7022, maxAniso);
 
   const coverMatBottom = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: clothBottom.map,
     bumpMap: clothBottom.bumpMap,
-    bumpScale: 0.004,
-    roughness: 0.90,
+    bumpScale: 0.006,
+    roughness: 0.93,
     metalness: 0.0,
   });
   const coverMatTop = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: clothTop.map,
     bumpMap: clothTop.bumpMap,
-    bumpScale: 0.004,
-    roughness: 0.88,
+    bumpScale: 0.006,
+    roughness: 0.92,
     metalness: 0.0,
   });
   const pagesMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: pagesTex,
-    roughness: 0.95,
+    roughness: 0.96,
     metalness: 0.0,
   });
   const ribbonMat = new THREE.MeshStandardMaterial({
@@ -1114,7 +1114,7 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
   // Subtle contact AO shadow directly between bottom and top book
   const midBookShadow = new THREE.Mesh(
     new THREE.PlaneGeometry(1.42, 1.08),
-    new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.55, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.68, depthWrite: false }),
   );
   midBookShadow.rotation.x = -Math.PI / 2;
   midBookShadow.position.set(-0.02, 0.212, -0.01);
@@ -1126,7 +1126,7 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
 
   const booksShadow = new THREE.Mesh(
     new THREE.PlaneGeometry(2.15, 1.65),
-    new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.78, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.84, depthWrite: false }),
   );
   booksShadow.rotation.x = -Math.PI / 2;
   booksShadow.position.set(booksPos.x + 0.08, 0.002, booksPos.z + 0.04);
@@ -1190,11 +1190,11 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
   setLampStyle(initialRoom.lampStyle ?? ROOM_DEFAULTS.lampStyle, { force: true });
 
   // ---- 6) Sill Props: Extra Cream Paper Sheet & Yellow Pencil (active A5 sheet managed by animation.js) ----
-  const extraPaperTex = createPastelNoteTexture('#f4ecdd', 404);
+  const extraPaperTex = createPastelNoteTexture('#f5ede0', 404);
   const extraPaperGeo = createCurledNoteGeometry(0.68, 0.90, -1, 0.008);
   const extraPaperMat = new THREE.MeshStandardMaterial({
     map: extraPaperTex,
-    roughness: 0.91,
+    roughness: 0.92,
     metalness: 0.0,
     side: THREE.DoubleSide,
   });

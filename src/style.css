@@ -12,12 +12,86 @@
 }
 
 :root {
+  /* Typography — serif for editorial headings/dates (>=18px), sans for UI chrome, hand for journal ink */
   --serif: 'Cormorant Garamond', Georgia, serif;
+  --sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', system-ui, sans-serif;
   --hand: 'Caveat', cursive;
-  --ink: #332b23;
-  --ink-soft: #6c5d4e;
-  --paper: #f4ecdc;
-  --accent: #8a6a45;
+
+  /* Cohesive Sunlit Kyoto / Nordic Desk Palette */
+  --surface-linen: #f6f1e7;
+  --surface-cream: #efe7d8;
+  --surface-tray: #f1e9db;
+  --paper: #f5ede0;
+  --surface-espresso: #1e1915;
+  --surface-walnut: #2b231d;
+
+  /* Ink */
+  --ink: #2a211a;
+  --ink-soft: #665647;
+  --ink-muted: #8a7a6b;
+  --ink-on-dark: #f6f1e7;
+
+  /* Accents (used sparingly) */
+  --accent: #b38842;
+  --accent-hover: #9c7434;
+  --accent-soft: rgba(179, 136, 66, 0.16);
+  --accent-ring: rgba(179, 136, 66, 0.34);
+  --danger: #9a4b3e;
+  --danger-hover: #833e32;
+
+  /* Translucent Liquid-Glass-inspired chrome */
+  --glass-bg: rgba(250, 246, 238, 0.76);
+  --glass-bg-strong: rgba(250, 246, 238, 0.88);
+  --glass-bg-hover: rgba(253, 250, 244, 0.90);
+  --glass-bg-active: rgba(242, 234, 220, 0.92);
+  --glass-border: rgba(255, 252, 246, 0.72);
+  --glass-border-outer: rgba(42, 33, 26, 0.10);
+  --glass-blur: blur(22px) saturate(1.35);
+
+  --glass-dark-bg: rgba(42, 33, 26, 0.56);
+  --glass-dark-bg-hover: rgba(42, 33, 26, 0.68);
+  --glass-dark-border: rgba(255, 248, 236, 0.22);
+
+  /* Hairlines */
+  --hairline: rgba(42, 33, 26, 0.10);
+  --hairline-strong: rgba(42, 33, 26, 0.18);
+
+  /* Unified radii */
+  --radius-popover: 14px;
+  --radius-modal: 18px;
+  --radius-sheet: 22px;
+  --radius-pill: 999px;
+
+  /* Restrained shadows */
+  --shadow-glass:
+    inset 0 1px 0 rgba(255, 255, 255, 0.60),
+    0 1px 2px rgba(24, 16, 10, 0.10),
+    0 8px 24px rgba(24, 16, 10, 0.14);
+  --shadow-glass-hover:
+    inset 0 1px 0 rgba(255, 255, 255, 0.75),
+    0 2px 4px rgba(24, 16, 10, 0.12),
+    0 10px 28px rgba(24, 16, 10, 0.18);
+  --shadow-popover:
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    0 12px 36px rgba(24, 16, 10, 0.20),
+    0 2px 6px rgba(24, 16, 10, 0.08);
+  --shadow-modal:
+    0 20px 56px rgba(20, 14, 9, 0.26),
+    0 2px 8px rgba(20, 14, 9, 0.08);
+}
+
+/* Optional dusk/night chrome adaptation */
+html[data-theme="dark"] {
+  --glass-bg: rgba(38, 30, 24, 0.70);
+  --glass-bg-strong: rgba(38, 30, 24, 0.86);
+  --glass-bg-hover: rgba(48, 38, 30, 0.82);
+  --glass-bg-active: rgba(56, 44, 34, 0.90);
+  --glass-border: rgba(255, 245, 230, 0.18);
+  --glass-border-outer: rgba(0, 0, 0, 0.24);
+  --shadow-glass:
+    inset 0 1px 0 rgba(255, 248, 236, 0.14),
+    0 1px 2px rgba(0, 0, 0, 0.24),
+    0 8px 24px rgba(0, 0, 0, 0.30);
 }
 
 * { box-sizing: border-box; }
@@ -28,9 +102,9 @@ html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #e6d6c3;
+  background: #f2eadc;
   color: var(--ink);
-  font-family: var(--serif);
+  font-family: var(--sans);
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   -webkit-text-size-adjust: 100%;
@@ -90,10 +164,10 @@ body.scene-ready #poster {
   top: 8px;
   left: 8px;
   z-index: 1000;
-  background: rgba(20, 18, 15, 0.78);
-  color: #f0e6d2;
+  background: rgba(30, 25, 21, 0.80);
+  color: var(--surface-linen);
   font: 12px/1.4 ui-monospace, monospace;
   padding: 4px 8px;
-  border-radius: 4px;
+  border-radius: 6px;
   pointer-events: none;
 }

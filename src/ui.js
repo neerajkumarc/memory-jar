@@ -17,27 +17,26 @@ const LOADER_QUOTES = [
   ['Joy is worth keeping.'],
 ];
 
-const MIN_LOADER_MS = 3500;
+const MIN_LOADER_MS = 2800;
+const QUOTE_CADENCE_MS = 3400;
+const QUOTE_LEAVE_MS = 380;
 
 export function createLoadingOverlay(root) {
-  const lines = LOADER_QUOTES[Math.floor(Math.random() * LOADER_QUOTES.length)];
-  const lineDur = lines.length > 1 ? 0.95 : 1.35;
-  const lineStagger = 0.85;
-  const startedAt = performance.now();
+  // Shuffle a copy of quotes once per session and start at a random index so we cycle sequentially without repeats
+  const quotes = LOADER_QUOTES.slice();
+  for (let i = quotes.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [quotes[i], quotes[j]] = [quotes[j], quotes[i]];
+  }
+  let quoteIndex = Math.floor(Math.random() * quotes.length);
 
   // Reuse the pre-rendered #boot-loader from index.html so there is zero flash of content before JS runs
   const existing = document.getElementById('boot-loader');
   const el = existing ?? document.createElement('div');
   el.className = 'mj-loader';
   el.setAttribute('aria-busy', 'true');
-  const linesHtml = lines
-    .map(
-      (line, i) =>
-        `<span class="mj-loader-line" style="animation-delay:${(i * lineStagger).toFixed(2)}s;animation-duration:${lineDur.toFixed(2)}s">${line}</span>`,
-    )
-    .join('');
   el.innerHTML = `
-    <div class="mj-loader-quote" aria-label="${lines.join(' ')}">${linesHtml}</div>
+    <div class="mj-loader-quote" aria-label=""></div>
     <div class="mj-loader-progress" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
       <span class="mj-loader-progress-fill" aria-hidden="true"></span>
     </div>
@@ -46,117 +45,224 @@ export function createLoadingOverlay(root) {
 
   const progressEl = el.querySelector('.mj-loader-progress');
   const fillEl = el.querySelector('.mj-loader-progress-fill');
+  const quoteEl = el.querySelector('.mj-loader-quote');
 
-  let rafId = 0;
+  const prefersReducedMotion =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
   let removeTimer = 0;
   let finishTimer = 0;
+  let entryTimer = 0;
+  let quoteTimer = 0;
+  let quoteTransitionTimer = 0;
   let hidden = false;
   let loadComplete = false;
   let revealCallback = null;
-  let realProgress = 0;
-  let displayedProgress = 0;
-  let lastAriaPct = -1;
-  let lastTick = startedAt;
+  let phase = prefersReducedMotion ? 'done' : 'entry'; // 'entry' | 'creep' | 'done'
+  let entryResolve = null;
+  let transitionEndHandler = null;
+  const entryReady = new Promise((resolve) => {
+    entryResolve = resolve;
+  });
 
-  const renderProgress = (value) => {
-    if (!fillEl || !progressEl) return;
-    const clamped = Math.max(0, Math.min(1, value));
-    fillEl.style.transform = `scaleX(${clamped.toFixed(4)})`;
-    const pct = Math.round(clamped * 100);
-    if (pct !== lastAriaPct) {
-      lastAriaPct = pct;
-      progressEl.setAttribute('aria-valuenow', String(pct));
+  const showQuote = (index, animate) => {
+    if (!quoteEl) return;
+    const lines = quotes[index];
+    const lineDur = 0.95;
+    const lineStagger = 0.85;
+    const linesHtml = lines
+      .map((line, i) => {
+        const style = animate
+          ? ` style="animation-delay:${(i * lineStagger).toFixed(2)}s;animation-duration:${lineDur.toFixed(2)}s"`
+          : '';
+        return `<span class="mj-loader-line"${style}>${line}</span>`;
+      })
+      .join('');
+    quoteEl.innerHTML = linesHtml;
+    quoteEl.setAttribute('aria-label', lines.join(' '));
+    quoteEl.classList.remove('is-leaving');
+    quoteEl.classList.toggle('is-entering', !!animate);
+  };
+
+  const scheduleQuoteRotation = () => {
+    if (quoteTimer) {
+      clearTimeout(quoteTimer);
+      quoteTimer = 0;
+    }
+    quoteTimer = window.setTimeout(function rotateQuote() {
+      quoteTimer = 0;
+      if (hidden || loadComplete || !quoteEl) return;
+      quoteEl.classList.add('is-leaving');
+      if (quoteTransitionTimer) clearTimeout(quoteTransitionTimer);
+      quoteTransitionTimer = window.setTimeout(() => {
+        quoteTransitionTimer = 0;
+        if (hidden || loadComplete || !quoteEl) return;
+        quoteIndex = (quoteIndex + 1) % quotes.length;
+        showQuote(quoteIndex, true);
+        scheduleQuoteRotation();
+      }, QUOTE_LEAVE_MS);
+    }, QUOTE_CADENCE_MS);
+  };
+
+  showQuote(quoteIndex, true);
+  scheduleQuoteRotation();
+
+  const setAria = (pct) => {
+    progressEl?.setAttribute('aria-valuenow', String(pct));
+  };
+
+  const readCurrentScale = () => {
+    if (!fillEl) return 0;
+    const transform = window.getComputedStyle(fillEl).transform;
+    if (!transform || transform === 'none') return 0;
+    try {
+      if (typeof DOMMatrixReadOnly === 'function') {
+        const m = new DOMMatrixReadOnly(transform);
+        if (Number.isFinite(m.a)) return Math.max(0, Math.min(1, m.a));
+      }
+    } catch {
+      // fall through to regex parsing
+    }
+    const match = /matrix\(([^)]+)\)/.exec(transform);
+    if (match) {
+      const a = parseFloat(match[1].split(',')[0]);
+      if (Number.isFinite(a)) return Math.max(0, Math.min(1, a));
+    }
+    return 0;
+  };
+
+  const clearProgressListeners = () => {
+    if (fillEl) {
+      fillEl.removeEventListener('animationend', onAnimationEnd);
+      if (transitionEndHandler) {
+        fillEl.removeEventListener('transitionend', transitionEndHandler);
+        transitionEndHandler = null;
+      }
     }
   };
 
   const reveal = () => {
     if (hidden) return;
     hidden = true;
-    if (rafId) {
-      cancelAnimationFrame(rafId);
-      rafId = 0;
-    }
-    if (finishTimer) {
-      clearTimeout(finishTimer);
-      finishTimer = 0;
-    }
-    renderProgress(1);
+    phase = 'done';
+    if (removeTimer) clearTimeout(removeTimer);
+    if (finishTimer) clearTimeout(finishTimer);
+    if (entryTimer) clearTimeout(entryTimer);
+    if (quoteTimer) clearTimeout(quoteTimer);
+    if (quoteTransitionTimer) clearTimeout(quoteTransitionTimer);
+    removeTimer = 0;
+    finishTimer = 0;
+    entryTimer = 0;
+    quoteTimer = 0;
+    quoteTransitionTimer = 0;
+    clearProgressListeners();
+    setAria(100);
     el.setAttribute('aria-busy', 'false');
     const cb = revealCallback;
     revealCallback = null;
     cb?.();
     el.classList.add('is-hidden');
-    removeTimer = window.setTimeout(() => el.remove(), 680);
+    removeTimer = window.setTimeout(() => el.remove(), 520);
   };
 
-  const tick = (now) => {
-    rafId = 0;
-    if (hidden) return;
-    const dt = Math.max(0.008, Math.min(0.06, (now - lastTick) / 1000));
-    lastTick = now;
-
-    const elapsed = now - startedAt;
-    const timeProgress = Math.min(1, elapsed / MIN_LOADER_MS);
-
-    let target;
-    if (loadComplete) {
-      // Smoothly finish to 100% right at the 3.5s mark (or briskly if loading took longer than 3.5s)
-      target = elapsed >= MIN_LOADER_MS ? 1 : timeProgress;
-    } else {
-      // Cap honestly at 94% until loading finishes, and pace smoothly with elapsed time so it never stalls near 90%
-      const measured = realProgress > 0 ? realProgress * 0.94 : 0.12;
-      target = Math.min(0.94, Math.min(timeProgress, measured));
+  const finishEntry = () => {
+    if (phase !== 'entry') return;
+    phase = 'creep';
+    if (entryTimer) {
+      clearTimeout(entryTimer);
+      entryTimer = 0;
     }
+    el.classList.remove('is-filling');
+    el.classList.add('is-creeping');
+    setAria(90);
+    const resolve = entryResolve;
+    entryResolve = null;
+    resolve?.();
+  };
 
-    // Never jump backwards; smoothly catch up to target
-    if (target > displayedProgress) {
-      const rate = loadComplete && elapsed >= MIN_LOADER_MS ? 8.5 : 4.2;
-      displayedProgress = Math.min(target, displayedProgress + (target - displayedProgress) * (1 - Math.exp(-dt * rate)));
-      // Ensure tiny remaining gap converges cleanly to 1.0 when complete
-      if (loadComplete && timeProgress >= 1 && 1 - displayedProgress < 0.015) {
-        displayedProgress = 1;
+  function onAnimationEnd(e) {
+    if (e.target !== fillEl) return;
+    if (e.animationName && e.animationName !== 'mj-loader-fill') return;
+    finishEntry();
+  }
+
+  const startFinish = () => {
+    if (hidden || phase === 'done') return;
+    const current = readCurrentScale();
+    phase = 'done';
+    el.classList.remove('is-filling', 'is-creeping');
+    if (fillEl) {
+      // Pin the interpolated value, force a reflow, then let the base CSS transition sweep to 100%
+      fillEl.style.transform = `scaleX(${current})`;
+      void fillEl.offsetWidth;
+      fillEl.style.transform = 'scaleX(1)';
+    }
+    setAria(100);
+    const finish = () => {
+      if (finishTimer) {
+        clearTimeout(finishTimer);
+        finishTimer = 0;
       }
-    }
-
-    renderProgress(displayedProgress);
-
-    if (loadComplete && elapsed >= MIN_LOADER_MS && displayedProgress >= 0.995) {
-      if (!finishTimer) {
-        finishTimer = window.setTimeout(reveal, 120);
+      if (fillEl && transitionEndHandler) {
+        fillEl.removeEventListener('transitionend', transitionEndHandler);
+        transitionEndHandler = null;
       }
-      return;
-    }
-
-    rafId = requestAnimationFrame(tick);
+      reveal();
+    };
+    transitionEndHandler = (e) => {
+      if (e.target !== fillEl) return;
+      if (e.propertyName && e.propertyName !== 'transform') return;
+      finish();
+    };
+    fillEl?.addEventListener('transitionend', transitionEndHandler);
+    finishTimer = window.setTimeout(finish, 600);
   };
 
-  const setProgress = (fraction) => {
-    if (hidden) return;
-    const v = Math.max(0, Math.min(1, Number(fraction) || 0));
-    if (v > realProgress) realProgress = v;
-  };
-
-  rafId = requestAnimationFrame(tick);
+  if (!prefersReducedMotion) {
+    el.classList.add('is-filling');
+    fillEl?.addEventListener('animationend', onAnimationEnd);
+    entryTimer = window.setTimeout(finishEntry, MIN_LOADER_MS + 150);
+    setAria(0);
+  } else {
+    phase = 'done';
+    setAria(0);
+  }
 
   return {
-    setProgress,
     hide(onReveal) {
       if (hidden || loadComplete) return;
       loadComplete = true;
-      realProgress = 1;
       revealCallback = onReveal ?? null;
-      if (!rafId) {
-        lastTick = performance.now();
-        rafId = requestAnimationFrame(tick);
+      if (prefersReducedMotion) {
+        if (fillEl) fillEl.style.transform = 'scaleX(1)';
+        setAria(100);
+        reveal();
+        return;
+      }
+      if (phase === 'entry') {
+        entryReady.then(() => {
+          if (hidden) return;
+          startFinish();
+        });
+      } else {
+        startFinish();
       }
     },
     remove() {
-      if (rafId) cancelAnimationFrame(rafId);
+      hidden = true;
+      phase = 'done';
       if (removeTimer) clearTimeout(removeTimer);
       if (finishTimer) clearTimeout(finishTimer);
-      rafId = 0;
+      if (entryTimer) clearTimeout(entryTimer);
+      if (quoteTimer) clearTimeout(quoteTimer);
+      if (quoteTransitionTimer) clearTimeout(quoteTransitionTimer);
       removeTimer = 0;
       finishTimer = 0;
+      entryTimer = 0;
+      quoteTimer = 0;
+      quoteTransitionTimer = 0;
+      clearProgressListeners();
       el.remove();
     },
   };

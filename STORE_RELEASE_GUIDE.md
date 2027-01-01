@@ -90,7 +90,7 @@ Confirm:
 - [ ] App works fully in **airplane mode** (everything except sharing to online services).
 - [ ] Daily reminder fires at the chosen time, contains no note text, and tapping opens "Write today's note".
 - [ ] App lock works with Face ID / Touch ID / fingerprint + passcode fallback, hides content in the app switcher, and does not loop.
-- [ ] Haptics play a light tap on note drop/take-out and respect the off switch.
+- [ ] Haptics play a light tap on buttons/icons and note drop/take-out.
 - [ ] Export opens the native share sheet and import opens the file picker.
 - [ ] **10 minutes of real-phone use** stays comfortably cool and smooth.
 - [ ] Release builds (including Android R8) run cleanly on both platforms.

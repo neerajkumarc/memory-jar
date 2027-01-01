@@ -24,6 +24,10 @@ function prefersReducedMotion() {
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+function playHaptic() {
+  import('./native/features.js').then((f) => f.hapticLightTap?.()).catch(() => {});
+}
+
 function awaitAnim(anim) {
   if (!anim || anim.progress() >= 1) return Promise.resolve();
   return new Promise((resolve) => {
@@ -266,6 +270,7 @@ export function createAnimationSystem(ctx) {
   /** @type {any} */
   let animSheet = null;
   let disposed = false;
+  let envWasTransitioning = false;
 
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
@@ -830,7 +835,6 @@ export function createAnimationSystem(ctx) {
   /** Unscrew jar, lift the given sealed entry out, fly to camera & unfold into animSheet. */
   async function liftEntryFromJar(entry) {
     sound.play('glass_clink', 0.26);
-    import('./native/features.js').then((f) => f.hapticLightTap?.()).catch(() => {});
     jar.bump(0.75);
     notes.jostle(0.45);
     sound.play('lid_open');
@@ -1172,7 +1176,6 @@ export function createAnimationSystem(ctx) {
         const els = editor.getContentElements?.();
         if (els) {
           sound.play('paper_grab', 0.22);
-          import('./native/features.js').then((f) => f.hapticLightTap?.()).catch(() => {});
           const animPromise = disintegrateDraftContent({
             pageEl: els.pageEl,
             textarea: els.textarea,
@@ -1264,7 +1267,6 @@ export function createAnimationSystem(ctx) {
       }
       currentEntry = sealed;
       bus.emit(EVENTS.NOTE_SEALED, sealed);
-      import('./native/features.js').then((f) => f.hapticLightTap?.()).catch(() => {});
 
       // Crossfade editor -> lightweight 3D sheet starting at the EXACT same pose & size as .mj-page (zero jump!)
       const matched = getMatchedSheetPose();
@@ -1488,7 +1490,6 @@ export function createAnimationSystem(ctx) {
       } else {
         const pageCanvas = await renderPage(target);
         sound.play('paper_grab', 0.28);
-        import('./native/features.js').then((f) => f.hapticLightTap?.()).catch(() => {});
         reader.beginDisintegrate();
         const camBack = tweenCamera(basePose.position, basePose.target, 1.05);
         await disintegratePage({
@@ -1679,6 +1680,7 @@ export function createAnimationSystem(ctx) {
     if (cupboardViewOpen) {
       const hitYear = environment.cupboard?.hitTestJar?.(raycaster);
       if (hitYear !== null && hitYear !== undefined) {
+        playHaptic();
         void selectYearFromCupboard(hitYear);
       }
       return;
@@ -1686,26 +1688,31 @@ export function createAnimationSystem(ctx) {
 
     // Closed cupboard doors/knobs beneath the desk -> open past-years shelf
     if (environment.cupboard?.hitTestDoor?.(raycaster)) {
+      playHaptic();
       void openCupboard();
       return;
     }
 
     // Paper sheet, spare paper, or yellow pencil -> open writer (paper lifts & camera zooms cleanly!)
     if (idleSheet?.mesh?.visible && raycaster.intersectObject(idleSheet.mesh, true).length > 0) {
+      playHaptic();
       void handleOpenEditor();
       return;
     }
     if (environment?.sparePaper?.visible && raycaster.intersectObject(environment.sparePaper, true).length > 0) {
+      playHaptic();
       void handleOpenEditor();
       return;
     }
     if (environment?.pencil && raycaster.intersectObject(environment.pencil, true).length > 0) {
+      playHaptic();
       void handleOpenEditor();
       return;
     }
 
     // Active desk lamp -> smoothly toggle on / off
     if (environment?.lantern && raycaster.intersectObject(environment.lantern, true).length > 0) {
+      playHaptic();
       const next = !lighting.isLanternOn();
       lighting.setLanternOn(next);
       sound.play(next ? 'lamp_on' : 'lamp_off');
@@ -1714,6 +1721,7 @@ export function createAnimationSystem(ctx) {
 
     // Jar -> take one note out (or gentle clink/toast if empty)
     if (raycaster.intersectObject(jar.wobblePivot, true).length > 0) {
+      playHaptic();
       if (sealedCount > 0) {
         void handlePick();
       } else {
@@ -1787,6 +1795,9 @@ export function createAnimationSystem(ctx) {
 
     const flicker = lighting.update(dt, reduced);
     environment.update(dt, smoothPX, smoothPY, flicker, reduced);
+    const envTransitioning = Boolean(environment.isTransitioning?.());
+    if (envWasTransitioning && !envTransitioning) onShadowDirty?.();
+    envWasTransitioning = envTransitioning;
     jar.update(dt, reduced);
     notes.setWobble?.(jar.wobblePivot.rotation.z);
     notes.update(dt);
@@ -1807,6 +1818,7 @@ export function createAnimationSystem(ctx) {
     isCupboardDragging ||
     Math.abs(panTargetX - panX) > 0.002 ||
     Boolean(environment.cupboard?.isTransitioning?.()) ||
+    Boolean(environment.isTransitioning?.()) ||
     (cupboardViewOpen && performance.now() < cupboardCoastUntil) ||
     Boolean(jar.isWobbling?.()) ||
     notes.isActive?.() ||

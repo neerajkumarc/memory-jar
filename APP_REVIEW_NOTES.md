@@ -6,7 +6,7 @@ Thank you for reviewing Memory Jar. No account or login is required. All data is
 
 1. **Core 3D Scene & Daily Note (Offline)**
    - Launch the app to see the 3D desk and glass jar (bundled offline—no network needed).
-   - Tap **Write today's note**, type text, optionally tap **Add photo**, drag/resize the photo on the paper, and tap **Fold it away** to drop it into the jar.
+   - Tap **Write today's note**, type text, optionally tap the photo icon, drag/resize the photo on the paper, and tap **Fold it away** to drop it into the jar.
    - Tap **Take one out** to retrieve a saved note.
 
 2. **Daily Reminder (Optional, Local Notification)**
@@ -21,9 +21,8 @@ Thank you for reviewing Memory Jar. No account or login is required. All data is
    - Force-close or background the app for ~30 seconds and return: an opaque privacy shield hides the scene until unlocked.
    - Note: This is explicitly described to users as a **screen lock**, not database encryption.
 
-4. **Haptics (Optional)**
-   - Open **Settings** → toggle **Haptics** ON/OFF.
-   - A light tap plays when a note is dropped into the jar or taken out.
+4. **Haptics**
+   - A light haptic tap plays on buttons/icons and 3D interactions such as opening the jar, taking a note out, or dropping one in. Haptics are on by default with no toggle.
 
 5. **Backup Export / Share & Import**
    - Open **Settings** → **Export backup**: generates a `.zip` archive (`data.json` + `images/`) and opens the native system share sheet.

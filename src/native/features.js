@@ -244,7 +244,20 @@ export async function unlockWithBiometrics() {
 // Haptics (@capacitor/haptics)
 // ---------------------------------------------------------------------------
 
-/** @returns {Promise<boolean>} */
+let hapticsModulePromise = null;
+let hapticsLastAt = 0;
+
+function loadHaptics() {
+  if (!hapticsModulePromise) {
+    hapticsModulePromise = import('@capacitor/haptics').catch((err) => {
+      hapticsModulePromise = null;
+      throw err;
+    });
+  }
+  return hapticsModulePromise;
+}
+
+/** Haptics are always on by default. @returns {Promise<boolean>} */
 export async function isHapticsEnabled() {
   return true;
 }
@@ -255,16 +268,36 @@ export async function setHapticsEnabled(enabled) {
   return Boolean(enabled);
 }
 
-/** Trigger a gentle light haptic tap on native when enabled. */
-export async function hapticLightTap() {
-  if (!isNative()) return;
+/** Preload the haptics plugin so the first tap has no import delay. */
+export async function warmUpHaptics() {
   try {
-    if (!(await isHapticsEnabled())) return;
-    const { Haptics, ImpactStyle } = await import('@capacitor/haptics');
-    await Haptics.impact({ style: ImpactStyle.Light });
+    await loadHaptics();
   } catch {
     // ignore on unsupported devices
   }
+}
+
+async function runHaptic(kind = 'light') {
+  try {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - hapticsLastAt < 45) return;
+    hapticsLastAt = now;
+    const { Haptics, ImpactStyle } = await loadHaptics();
+    const style = ImpactStyle?.[kind === 'medium' ? 'Medium' : kind === 'heavy' ? 'Heavy' : 'Light'];
+    await Haptics.impact({ style: style ?? ImpactStyle?.Light });
+  } catch {
+    // ignore on unsupported devices (e.g. desktop browsers without vibration)
+  }
+}
+
+/** Gentle light tap for buttons, icons and 3D interactions. */
+export async function hapticLightTap() {
+  return runHaptic('light');
+}
+
+/** Slightly stronger tap for primary confirmations or physical 3D actions. */
+export async function hapticMediumTap() {
+  return runHaptic('medium');
 }
 
 // ---------------------------------------------------------------------------

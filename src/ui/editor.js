@@ -226,8 +226,10 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
 
   const photoBtn = document.createElement('button');
   photoBtn.type = 'button';
-  photoBtn.className = 'mj-btn mj-btn-secondary mj-btn-icon-label mj-btn-photo';
-  photoBtn.innerHTML = `<span class="mj-btn-ico">${ICON_PHOTO}</span><span class="mj-btn-label">Add photo</span>`;
+  photoBtn.className = 'mj-btn mj-btn-secondary mj-btn-compact mj-btn-photo';
+  photoBtn.setAttribute('aria-label', 'Add photo');
+  photoBtn.title = 'Add photo';
+  photoBtn.innerHTML = `<span class="mj-btn-ico">${ICON_PHOTO}</span>`;
 
   const sealBtn = document.createElement('button');
   sealBtn.type = 'button';
@@ -247,7 +249,6 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
   rightTools.appendChild(sealBtn);
   rightTools.appendChild(kbDismissBtn);
 
-  const photoLabel = photoBtn.querySelector('.mj-btn-label');
   const sealIco = sealBtn.querySelector('.mj-btn-ico');
   const sealLabel = sealBtn.querySelector('.mj-btn-label');
 
@@ -343,7 +344,9 @@ export function createEditor({ root, journal, onChange, onSeal, onDiscard, onClo
     discardBtn.hidden = editingToday;
     discardBtn.disabled = disabled || editingToday;
     photoBtn.disabled = disabled || photoCount >= MAX_PHOTOS;
-    if (photoLabel) photoLabel.textContent = photoCount > 0 ? `Photo (${photoCount}/${MAX_PHOTOS})` : 'Add photo';
+    const photoTitle = photoCount > 0 ? `Add photo (${photoCount}/${MAX_PHOTOS})` : 'Add photo';
+    photoBtn.setAttribute('aria-label', photoTitle);
+    photoBtn.title = photoTitle;
     if (sealIco) sealIco.innerHTML = editingToday ? ICON_CHECK : ICON_FOLD;
     if (sealLabel) sealLabel.textContent = editingToday ? 'Save note' : 'Fold it away';
     sealBtn.disabled = disabled || !hasContent;

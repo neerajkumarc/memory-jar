@@ -20,12 +20,21 @@ import {
   normalizeRoomSettings,
 } from './core/roomPresets.js';
 import { createLoadingOverlay, createDebugPanel } from './ui.js';
+import { initUiHaptics } from './ui/haptics.js';
 
 const ROOM_SETTING_STORAGE_KEYS = {
   windowTheme: WINDOW_THEME_KEY,
   lampStyle: LAMP_STYLE_KEY,
   plantStyle: PLANT_STYLE_KEY,
 };
+
+const yieldToPaint = () => new Promise((resolve) => {
+  if (typeof window.requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => setTimeout(resolve, 0));
+  } else {
+    setTimeout(resolve, 0);
+  }
+});
 
 async function loadInitialRoomSettings() {
   try {
@@ -88,9 +97,6 @@ async function boot() {
       document.body.classList.add('scene-ready');
     });
   };
-  loadingManager.onProgress = (_url, loaded, total) => {
-    if (total > 0) loaderOverlay.setProgress?.(loaded / total);
-  };
   loadingManager.onLoad = markLoaded;
 
   const rendererCtrl = createRenderer(canvas);
@@ -106,6 +112,7 @@ async function boot() {
   const environment = createEnvironment(scene, renderer, loadingManager, initialRoom);
   const jar = createJar(loadingManager, { sillRestPos: environment.lidRestSpot });
   scene.add(jar.group);
+  await yieldToPaint();
 
   // Parallelize independent async loads: HDRI (lighting) + Rapier physics world
   const [lighting, physics] = await Promise.all([
@@ -115,8 +122,10 @@ async function boot() {
   // Apply saved window lighting & active lamp config before compileAsync/reveal
   lighting.applyWindowPreset(getWindowPreset(initialRoom.windowTheme));
   lighting.applyLampConfig(environment.getLampConfig());
+  await yieldToPaint();
 
   const notes = createNotes({ physics, scene, loadingManager });
+  await yieldToPaint();
   const journal = createJournal({
     dateKey: flags.dateKey,
     seed: flags.seed,
@@ -158,18 +167,23 @@ async function boot() {
     onShadowDirty: () => rendererCtrl.requestShadowUpdate(),
   });
   animation.dust?.setQuality?.(currentQuality);
+  await yieldToPaint();
 
   await animation.start();
+  await yieldToPaint();
 
   // Pre-compile all render programs & upload key textures before revealing the scene
   await rendererCtrl.compileAsync(scene, camera);
   sceneCompiled = true;
+  await yieldToPaint();
 
   // Force one clean shadow-baked render right before fade-in
   rendererCtrl.requestShadowUpdate();
   animation.update(0.016);
   post.render(0.016);
+  await yieldToPaint();
   markLoaded();
+  environment.startPrewarm?.({ tier: currentQuality });
 
   // Ultra-cool adaptive render loop:
   // - 0 fps when tab is hidden OR HTML editor/reader covers the screen
@@ -363,6 +377,9 @@ async function boot() {
     })
     .catch(() => {});
 
+  // Global light haptic feedback for buttons, icons and menu items
+  const disposeUiHaptics = initUiHaptics();
+
   // Native platform lifecycle hooks (keyboard inset, back button, background/foreground)
   const { initLongPressTooltips } = await import('./ui/tooltip.js');
   const disposeTooltips = initLongPressTooltips();
@@ -505,6 +522,7 @@ async function boot() {
     renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored, false);
     canvas.removeEventListener('gesturestart', preventGesture);
     disposeTooltips?.();
+    disposeUiHaptics?.();
     nativePlatform?.dispose?.();
     debugHandles?.gui?.destroy?.();
     debugHandles?.badge?.remove?.();

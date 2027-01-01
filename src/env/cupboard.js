@@ -304,6 +304,129 @@ function createMiniContactShadowTex() {
   return tex;
 }
 
+/** Warm plaster/linen texture for the lower cupboard skirt (below the oak plinth). */
+function createPlinthWallTexture(maxAniso) {
+  const w = 1024;
+  const h = 320;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  const rng = mulberry32(7139);
+
+  // Warm plaster base close to previous flat tone (#dccdb8)
+  ctx.fillStyle = '#dccdb8';
+  ctx.fillRect(0, 0, w, h);
+
+  // Fine low-contrast grain & speckle
+  for (let i = 0; i < 7200; i++) {
+    const x = rng() * w;
+    const y = rng() * h;
+    const s = 0.7 + rng() * 1.7;
+    const light = rng() > 0.5;
+    ctx.fillStyle = light
+      ? `rgba(247, 239, 224, ${0.04 + rng() * 0.08})`
+      : `rgba(166, 146, 118, ${0.035 + rng() * 0.07})`;
+    ctx.fillRect(x, y, s, s);
+  }
+
+  // Very subtle vertical streaks / soft washed bands
+  for (let i = 0; i < 90; i++) {
+    const x = rng() * w;
+    const y0 = rng() * h * 0.45;
+    const len = h * (0.35 + rng() * 0.65);
+    const light = rng() > 0.5;
+    const a = 0.02 + rng() * 0.035;
+    const grad = ctx.createLinearGradient(0, y0, 0, y0 + len);
+    grad.addColorStop(0.0, light ? 'rgba(250, 243, 230, 0)' : 'rgba(150, 130, 104, 0)');
+    grad.addColorStop(0.5, light ? `rgba(250, 243, 230, ${a})` : `rgba(150, 130, 104, ${a})`);
+    grad.addColorStop(1.0, light ? 'rgba(250, 243, 230, 0)' : 'rgba(150, 130, 104, 0)');
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = 2 + rng() * 9;
+    ctx.beginPath();
+    ctx.moveTo(x, y0);
+    ctx.lineTo(x + (rng() - 0.5) * 8, y0 + len);
+    ctx.stroke();
+  }
+
+  // Gentle baked vertical gradient: shadow under plinth + slightly grounded bottom edge
+  const shade = ctx.createLinearGradient(0, 0, 0, h);
+  shade.addColorStop(0.0, 'rgba(84, 62, 40, 0.20)');
+  shade.addColorStop(0.14, 'rgba(96, 72, 46, 0.08)');
+  shade.addColorStop(0.38, 'rgba(255, 247, 232, 0.04)');
+  shade.addColorStop(0.62, 'rgba(255, 248, 234, 0.0)');
+  shade.addColorStop(0.86, 'rgba(106, 82, 56, 0.07)');
+  shade.addColorStop(1.0, 'rgba(84, 62, 40, 0.14)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, w, h);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = maxAniso;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Soft grounded contact shadow fading down the skirt from beneath the oak plinth. */
+function createPlinthContactShadowTex() {
+  const w = 256;
+  const h = 128;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+
+  const vert = ctx.createLinearGradient(0, 0, 0, h);
+  vert.addColorStop(0.0, 'rgba(46, 32, 20, 0.38)');
+  vert.addColorStop(0.10, 'rgba(46, 32, 20, 0.31)');
+  vert.addColorStop(0.42, 'rgba(50, 36, 22, 0.15)');
+  vert.addColorStop(0.82, 'rgba(54, 40, 26, 0.035)');
+  vert.addColorStop(1.0, 'rgba(54, 40, 26, 0.0)');
+  ctx.fillStyle = vert;
+  ctx.fillRect(0, 0, w, h);
+
+  // Fade left/right edges so the quad never reads as a rectangle
+  const horiz = ctx.createLinearGradient(0, 0, w, 0);
+  horiz.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
+  horiz.addColorStop(0.10, 'rgba(0, 0, 0, 0.35)');
+  horiz.addColorStop(0.24, 'rgba(0, 0, 0, 1)');
+  horiz.addColorStop(0.76, 'rgba(0, 0, 0, 1)');
+  horiz.addColorStop(0.90, 'rgba(0, 0, 0, 0.35)');
+  horiz.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.fillStyle = horiz;
+  ctx.fillRect(0, 0, w, h);
+  ctx.globalCompositeOperation = 'source-over';
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Soft elliptical floor shadow that grounds the carousel tray on the oak cabinet floor. */
+function createFloorContactShadowTex() {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(size / 2, size / 2, size * 0.08, size / 2, size / 2, size * 0.5);
+  g.addColorStop(0.0, 'rgba(40, 24, 10, 0.95)');
+  g.addColorStop(0.46, 'rgba(44, 28, 14, 0.80)');
+  g.addColorStop(0.76, 'rgba(48, 32, 18, 0.34)');
+  g.addColorStop(1.0, 'rgba(48, 32, 18, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /**
  * Draw crisp handwritten kraft hang tag for an archived year jar.
  * Renders cleanly immediately and can be redrawn once Caveat finishes loading.
@@ -690,6 +813,9 @@ export function createCupboard(scene, renderer, opts = {}) {
   const beadboardTex = trackTex(createBeadboardTexture(maxAniso));
   const corkTex = trackTex(createCorkTexture(maxAniso));
   const miniShadowTex = trackTex(createMiniContactShadowTex());
+  const plinthWallTex = trackTex(createPlinthWallTexture(maxAniso));
+  const plinthShadowTex = trackTex(createPlinthContactShadowTex());
+  const floorShadowTex = trackTex(createFloorContactShadowTex());
 
   // ---- Shared Materials ----
   const oakTrimMat = new THREE.MeshStandardMaterial({
@@ -740,9 +866,22 @@ export function createCupboard(scene, renderer, opts = {}) {
   });
 
   const plinthWallMat = new THREE.MeshStandardMaterial({
-    color: 0xdccdb8,
+    color: 0xffffff,
+    map: plinthWallTex,
     roughness: 0.94,
     metalness: 0.0,
+  });
+
+  const floorOakMat = new THREE.MeshStandardMaterial({
+    color: 0xdcc39e,
+    map: oakDiff,
+    normalMap: oakNor,
+    normalScale: new THREE.Vector2(0.22, 0.22),
+    roughnessMap: oakRough,
+    roughness: 0.68,
+    metalness: 0.0,
+    emissive: new THREE.Color(0x332412),
+    emissiveIntensity: 0.0,
   });
 
   const deckOakMat = new THREE.MeshStandardMaterial({
@@ -857,6 +996,19 @@ export function createCupboard(scene, renderer, opts = {}) {
     depthWrite: false,
   });
 
+  const plinthShadowMat = new THREE.MeshBasicMaterial({
+    map: plinthShadowTex,
+    transparent: true,
+    depthWrite: false,
+  });
+
+  const floorShadowMat = new THREE.MeshBasicMaterial({
+    map: floorShadowTex,
+    transparent: true,
+    opacity: 0.34,
+    depthWrite: false,
+  });
+
   // ---- Shared Mini-Jar Geometries ----
   const miniGlassGeo = buildMiniJarGlassGeometry();
   const miniBaseDiscGeo = buildMiniGlassBaseDiscGeo();
@@ -884,14 +1036,24 @@ export function createCupboard(scene, renderer, opts = {}) {
   const bayDepth = BAY_FRONT_Z - BAY_BACK_Z;
   const bayCenterZ = (BAY_FRONT_Z + BAY_BACK_Z) / 2;
 
-  // Floor slab
+  // Floor slab (warm oak flooring under the carousel tray)
   const floorMesh = new THREE.Mesh(
     new THREE.BoxGeometry(BAY_W, WALL_T + 0.02, bayDepth),
-    interiorSideMat,
+    floorOakMat,
   );
   floorMesh.position.set(0, BAY_BOT_Y + (WALL_T + 0.02) / 2, bayCenterZ);
   floorMesh.receiveShadow = true;
   group.add(floorMesh);
+
+  // Soft elliptical contact shadow grounding the carousel tray on the oak floor
+  const floorContactShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.4, 2.4).rotateX(-Math.PI / 2),
+    floorShadowMat,
+  );
+  floorContactShadow.name = 'cupboardFloorContactShadow';
+  floorContactShadow.position.set(0, INNER_FLOOR_Y + 0.004, CAROUSEL_Z_OPEN - 0.08);
+  floorContactShadow.renderOrder = 1;
+  group.add(floorContactShadow);
 
   // Ceiling slab
   const ceilMesh = new THREE.Mesh(
@@ -970,6 +1132,20 @@ export function createCupboard(scene, renderer, opts = {}) {
   lowerSkirtMesh.position.set(0, BAY_BOT_Y - 1.92, BAY_FRONT_Z - 0.12);
   lowerSkirtMesh.receiveShadow = true;
   group.add(lowerSkirtMesh);
+
+  // Soft contact shadow directly under the plinth, fading down the skirt face
+  const plinthContactShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.6, 0.9),
+    plinthShadowMat,
+  );
+  plinthContactShadow.name = 'cupboardPlinthContactShadow';
+  plinthContactShadow.position.set(
+    0,
+    BAY_BOT_Y - 0.32 - 0.45,
+    BAY_FRONT_Z - 0.12 + 0.11 + 0.012,
+  );
+  plinthContactShadow.renderOrder = 1;
+  group.add(plinthContactShadow);
 
   // Zero-shadow soft warm cabinet interior PointLight (on only when opened, softened to avoid hotspot!)
   const interiorLight = new THREE.PointLight(0xffdca8, 0, 6.4, 1.45);
@@ -1659,6 +1835,7 @@ export function createCupboard(scene, renderer, opts = {}) {
         ledMat.emissiveIntensity = 0.85;
         beadboardMat.emissiveIntensity = 0.14;
         interiorSideMat.emissiveIntensity = 0.09;
+        floorOakMat.emissiveIntensity = 0.09;
         openState = true;
         transitioning = false;
         resolve();
@@ -1706,6 +1883,11 @@ export function createCupboard(scene, renderer, opts = {}) {
         0.10,
       );
       tl.to(
+        floorOakMat,
+        { emissiveIntensity: 0.09, duration: 0.55, ease: 'power2.out' },
+        0.10,
+      );
+      tl.to(
         carouselCarriage.position,
         { z: CAROUSEL_Z_OPEN, duration: 0.68, ease: 'power2.out' },
         0.18,
@@ -1732,6 +1914,7 @@ export function createCupboard(scene, renderer, opts = {}) {
         ledMat.emissiveIntensity = 0;
         beadboardMat.emissiveIntensity = 0;
         interiorSideMat.emissiveIntensity = 0;
+        floorOakMat.emissiveIntensity = 0;
         openState = false;
         transitioning = false;
         resolve();
@@ -1780,6 +1963,11 @@ export function createCupboard(scene, renderer, opts = {}) {
       );
       tl.to(
         interiorSideMat,
+        { emissiveIntensity: 0, duration: 0.40, ease: 'power2.in' },
+        0.34,
+      );
+      tl.to(
+        floorOakMat,
         { emissiveIntensity: 0, duration: 0.40, ease: 'power2.in' },
         0.34,
       );

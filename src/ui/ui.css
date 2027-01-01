@@ -35,7 +35,7 @@
   background: linear-gradient(180deg, #f6f1e7 0%, #ede3d3 100%);
   color: var(--ink);
   opacity: 1;
-  transition: opacity 560ms ease;
+  transition: opacity 380ms cubic-bezier(0.4, 0, 0.2, 1);
   pointer-events: none;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -49,6 +49,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
+  min-height: calc(2 * 1.28em);
   text-align: center;
   font-family: var(--hand);
   font-weight: 500;
@@ -57,6 +59,16 @@
   letter-spacing: 0.005em;
   color: var(--ink);
   max-width: 92vw;
+}
+
+.mj-loader-quote.is-leaving {
+  opacity: 0;
+  transform: translateY(-7px);
+  filter: blur(2px);
+  transition:
+    opacity 380ms cubic-bezier(0.4, 0, 0.2, 1),
+    transform 380ms cubic-bezier(0.4, 0, 0.2, 1),
+    filter 380ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .mj-loader-line {
@@ -73,6 +85,10 @@
   animation-name: mj-handwrite;
   animation-timing-function: cubic-bezier(0.32, 0.08, 0.45, 1);
   animation-fill-mode: both;
+}
+
+.mj-loader-quote.is-entering .mj-loader-line {
+  animation-name: mj-loader-line-in;
 }
 
 /* Restrained hairline progress bar below the quote */
@@ -96,6 +112,25 @@
   transform-origin: left center;
   transform: scaleX(0);
   will-change: transform;
+  transition: transform 420ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.mj-loader.is-filling .mj-loader-progress-fill {
+  animation: mj-loader-fill 2800ms cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
+}
+
+.mj-loader.is-creeping .mj-loader-progress-fill {
+  animation: mj-loader-fill-creep 9000ms linear forwards;
+}
+
+@keyframes mj-loader-fill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(0.9); }
+}
+
+@keyframes mj-loader-fill-creep {
+  from { transform: scaleX(0.9); }
+  to { transform: scaleX(0.94); }
 }
 
 @keyframes mj-handwrite {
@@ -103,10 +138,40 @@
   to { clip-path: inset(-20% 0% -20% 0%); }
 }
 
+@keyframes mj-loader-line-in {
+  from {
+    clip-path: inset(-20% 100% -20% 0%);
+    opacity: 0;
+  }
+  to {
+    clip-path: inset(-20% 0% -20% 0%);
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mj-loader-line {
     animation: none;
     clip-path: none;
+    opacity: 1;
+  }
+
+  .mj-loader-quote {
+    transition: none;
+    transform: none;
+    filter: none;
+  }
+
+  .mj-loader-quote.is-leaving {
+    opacity: 0;
+    transform: none;
+    filter: none;
+    transition: none;
+  }
+
+  .mj-loader-progress-fill {
+    animation: none !important;
+    transition: none !important;
   }
 }
 
@@ -998,12 +1063,12 @@ html[data-tier="low"] .mj-calendar {
 }
 
 .mj-page-date {
-  font-family: var(--serif);
+  font-family: var(--sans);
   font-weight: 500;
-  font-size: clamp(17px, calc(48 / 1480 * 100cqw), 22px);
-  line-height: 1.15;
-  color: #4a3c30;
-  letter-spacing: 0.01em;
+  font-size: clamp(16px, calc(48 / 1480 * 100cqw), 20px);
+  line-height: 1.2;
+  color: var(--ink);
+  letter-spacing: -0.01em;
   text-align: left;
 }
 
@@ -1361,6 +1426,10 @@ html[data-tier="low"] .mj-calendar {
   opacity: 0.88;
 }
 
+.mj-btn-ico svg {
+  display: block;
+}
+
 .mj-btn-label {
   line-height: 1;
 }
@@ -1497,7 +1566,7 @@ html[data-tier="low"] .mj-calendar {
   }
 
   .mj-page-date {
-    font-size: 21px;
+    font-size: 17px;
     line-height: 1.2;
   }
 
@@ -1652,11 +1721,18 @@ html[data-tier="low"] .mj-calendar {
   }
 
   .mj-actions-bar .mj-btn-compact {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    flex: 0 0 auto;
     width: 44px;
     min-width: 44px;
     height: 44px;
+    aspect-ratio: 1 / 1;
     padding: 0;
-    border-radius: var(--radius-pill);
+    border-radius: 50%;
+    text-align: center;
   }
 
   .mj-actions-bar .mj-btn-compact .mj-btn-label {
@@ -1805,9 +1881,11 @@ html[data-tier="low"] .mj-calendar {
   }
 
   .mj-overlay.is-keyboard-open .mj-actions-bar .mj-btn-compact {
+    flex: 0 0 auto;
     width: 42px;
     min-width: 42px;
     height: 42px;
+    aspect-ratio: 1 / 1;
     padding: 0;
   }
 }
@@ -1830,9 +1908,11 @@ html[data-tier="low"] .mj-calendar {
   }
 
   .mj-actions-bar .mj-btn-compact {
+    flex: 0 0 auto;
     width: 42px;
     min-width: 42px;
     height: 42px;
+    aspect-ratio: 1 / 1;
     padding: 0;
   }
 }

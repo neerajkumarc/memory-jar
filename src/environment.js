@@ -4,7 +4,15 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createLamp } from './env/lamps.js';
 import { createPlant } from './env/plants.js';
 import { createCupboard } from './env/cupboard.js';
-import { getWindowPreset, ROOM_DEFAULTS } from './core/roomPresets.js';
+import {
+  LAMP_PRESETS,
+  PLANT_PRESETS,
+  WINDOW_PRESETS,
+  ROOM_DEFAULTS,
+  getWindowPreset,
+  getLampPreset,
+  getPlantPreset,
+} from './core/roomPresets.js';
 
 /** Merge positioned/rotated BufferGeometries sharing one material into a single draw call. */
 function mergeStaticGeos(geos) {
@@ -750,6 +758,253 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
   let windowThemeReqId = 0;
   let disposed = false;
 
+  // Brief tactile settle applied to swapped lamp/plant (respects reduced motion)
+  const SWAP_SETTLE_DURATION = 0.22;
+  const SWAP_SETTLE_START_SCALE = 0.965;
+
+  /** @type {Map<string, any>} */
+  const lampCache = new Map();
+  /** @type {Map<string, any>} */
+  const plantCache = new Map();
+  /** @type {{ group: THREE.Object3D, elapsed: number, duration: number } | null} */
+  let lampTransition = null;
+  /** @type {{ group: THREE.Object3D, elapsed: number, duration: number } | null} */
+  let plantTransition = null;
+
+  function envPrefersReducedMotion() {
+    return typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  function beginSwapSettle(target, kind) {
+    if (!target) return;
+    if (envPrefersReducedMotion()) {
+      target.scale.setScalar(1);
+      if (kind === 'lamp') lampTransition = null;
+      else plantTransition = null;
+      return;
+    }
+    target.scale.setScalar(SWAP_SETTLE_START_SCALE);
+    const entry = { group: target, elapsed: 0, duration: SWAP_SETTLE_DURATION };
+    if (kind === 'lamp') lampTransition = entry;
+    else plantTransition = entry;
+  }
+
+  function stepSwapSettle(entry, dt, reducedMotion) {
+    if (!entry) return null;
+    if (reducedMotion) {
+      entry.group.scale.setScalar(1);
+      return null;
+    }
+    entry.elapsed += dt || 0;
+    const u = Math.min(1, entry.elapsed / entry.duration);
+    const eased = 1 - Math.pow(1 - u, 3);
+    entry.group.scale.setScalar(SWAP_SETTLE_START_SCALE + (1 - SWAP_SETTLE_START_SCALE) * eased);
+    if (u >= 1) {
+      entry.group.scale.setScalar(1);
+      return null;
+    }
+    return entry;
+  }
+
+  // Idle prewarm of alternative window textures & lamp/plant variants so taps swap instantly.
+  const prewarmCamera = new THREE.PerspectiveCamera(32, 1, 0.08, 60);
+  /** @type {Array<{ type: 'window'|'lamp'|'plant'|'compile-plant', id: string }>} */
+  let prewarmTasks = [];
+  let prewarmStarted = false;
+  let prewarmScheduled = false;
+  let prewarmTimer = 0;
+  let prewarmIdleHandle = null;
+  let prewarmIdleKind = null;
+
+  function precompileRoot(root) {
+    if (!root || disposed) return;
+    try {
+      // Compiles shaders against the live scene's lights without adding the variant to the scene
+      renderer.compile(root, prewarmCamera, scene);
+    } catch (err) {
+      console.warn('[environment] Precompile failed:', err);
+    }
+    root.traverse((obj) => {
+      if (!obj.isMesh && !obj.isInstancedMesh && !obj.isSprite && !obj.isPoints && !obj.isLine) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        if (!mat) continue;
+        for (const key of Object.keys(mat)) {
+          const value = mat[key];
+          if (value && value.isTexture && value.image) {
+            try {
+              renderer.initTexture(value);
+            } catch {
+              // ignore upload errors; texture will upload on first visible render
+            }
+          }
+        }
+      }
+    });
+  }
+
+  function executePrewarmTask(task) {
+    if (task.type === 'window') {
+      if (windowTexCache.has(task.id)) return;
+      const preset = getWindowPreset(task.id);
+      swapLoader.load(
+        preset.image,
+        (tex) => {
+          if (disposed || windowTexCache.has(preset.id)) {
+            tex.dispose();
+            return;
+          }
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.anisotropy = maxAniso;
+          windowTexCache.set(preset.id, tex);
+          try {
+            renderer.initTexture(tex);
+          } catch {
+            // ignore upload errors; texture will upload on first visible render
+          }
+        },
+        undefined,
+        () => {
+          // Ignore prewarm load failure; tapping the card retries via setWindowTheme.
+        },
+      );
+      return;
+    }
+
+    if (task.type === 'lamp') {
+      let lamp = lampCache.get(task.id);
+      if (!lamp) {
+        lamp = createLamp(task.id, { maxAniso, shadowTex, booksTopY });
+        lampCache.set(task.id, lamp);
+      }
+      precompileRoot(lamp.group);
+      return;
+    }
+
+    if (task.type === 'plant') {
+      let plant = plantCache.get(task.id);
+      if (!plant) {
+        plant = createPlant(task.id, {
+          maxAniso,
+          loadingManager: undefined,
+          uWindTime,
+          showHanging: hangingVisible,
+        });
+        plantCache.set(task.id, plant);
+        if (typeof plant.readyPromise?.then === 'function') {
+          plant.readyPromise
+            .then(() => {
+              if (disposed || plantCache.get(task.id) !== plant) return;
+              prewarmTasks.push({ type: 'compile-plant', id: task.id });
+              schedulePrewarmIdle(0);
+            })
+            .catch(() => {});
+        }
+      }
+      precompileRoot(plant.group);
+      if (plant.hangGroup) precompileRoot(plant.hangGroup);
+      return;
+    }
+
+    if (task.type === 'compile-plant') {
+      const plant = plantCache.get(task.id);
+      if (!plant) return;
+      precompileRoot(plant.group);
+      if (plant.hangGroup) precompileRoot(plant.hangGroup);
+    }
+  }
+
+  function requestPrewarmSlice() {
+    if (disposed) {
+      prewarmScheduled = false;
+      return;
+    }
+    if (document.hidden) {
+      prewarmTimer = window.setTimeout(() => {
+        prewarmTimer = 0;
+        requestPrewarmSlice();
+      }, 1500);
+      return;
+    }
+    if (typeof window.requestIdleCallback === 'function') {
+      prewarmIdleKind = 'idle';
+      prewarmIdleHandle = window.requestIdleCallback(runPrewarmSlice, { timeout: 1000 });
+    } else {
+      prewarmIdleKind = 'timeout';
+      prewarmIdleHandle = window.setTimeout(() => runPrewarmSlice(), 90);
+    }
+  }
+
+  function schedulePrewarmIdle(delay = 0) {
+    if (disposed || prewarmScheduled || !prewarmTasks.length) return;
+    prewarmScheduled = true;
+    if (delay > 0) {
+      prewarmTimer = window.setTimeout(() => {
+        prewarmTimer = 0;
+        requestPrewarmSlice();
+      }, delay);
+      return;
+    }
+    requestPrewarmSlice();
+  }
+
+  function runPrewarmSlice() {
+    prewarmIdleHandle = null;
+    prewarmIdleKind = null;
+    prewarmScheduled = false;
+    if (disposed) return;
+    const task = prewarmTasks.shift();
+    if (!task) return;
+    try {
+      executePrewarmTask(task);
+    } catch (err) {
+      console.warn('[environment] Prewarm task failed:', task.type, task.id, err);
+    }
+    if (prewarmTasks.length) schedulePrewarmIdle(140);
+  }
+
+  function cancelPrewarm() {
+    prewarmTasks = [];
+    if (prewarmTimer) {
+      clearTimeout(prewarmTimer);
+      prewarmTimer = 0;
+    }
+    if (prewarmIdleHandle !== null && prewarmIdleHandle !== undefined) {
+      if (prewarmIdleKind === 'idle') window.cancelIdleCallback?.(prewarmIdleHandle);
+      else clearTimeout(prewarmIdleHandle);
+      prewarmIdleHandle = null;
+    }
+    prewarmIdleKind = null;
+    prewarmScheduled = false;
+  }
+
+  /**
+   * Begin progressive idle prewarming after boot.
+   * @param {{ tier?: 'low'|'med'|'high' }} [options]
+   */
+  function startPrewarm({ tier } = {}) {
+    if (prewarmStarted || disposed) return;
+    prewarmStarted = true;
+    const level = tier || document.documentElement?.dataset?.tier || 'high';
+    const allowVariantPrewarm = level !== 'low';
+    const tasks = [];
+    for (const preset of WINDOW_PRESETS) {
+      if (!windowTexCache.has(preset.id)) tasks.push({ type: 'window', id: preset.id });
+    }
+    if (allowVariantPrewarm) {
+      for (const preset of LAMP_PRESETS) {
+        if (!lampCache.has(preset.id)) tasks.push({ type: 'lamp', id: preset.id });
+      }
+      for (const preset of PLANT_PRESETS) {
+        if (!plantCache.has(preset.id)) tasks.push({ type: 'plant', id: preset.id });
+      }
+    }
+    if (!tasks.length) return;
+    prewarmTasks = tasks;
+    schedulePrewarmIdle(1400);
+  }
+
   const shadowTex = createContactShadowTex();
   const plaster = createPlasterTextures(maxAniso);
 
@@ -997,29 +1252,42 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
   group.add(potShadow);
 
   function setPlantStyle(id, { force = false } = {}) {
-    if (!force && currentPlant && currentPlant.id === id) return currentPlant.id;
+    const plantId = getPlantPreset(id).id;
+    if (!force && currentPlant && currentPlant.id === plantId) return currentPlant.id;
     if (currentPlant) {
+      if (plantTransition) {
+        plantTransition.group?.scale?.setScalar?.(1);
+        plantTransition = null;
+      }
+      currentPlant.group?.scale?.setScalar?.(1);
       currentPlant.hangGroup?.removeFromParent?.();
       currentPlant.group?.removeFromParent?.();
-      currentPlant.dispose?.();
       currentPlant = null;
     }
-    const plant = createPlant(id, {
-      maxAniso,
-      loadingManager,
-      uWindTime,
-      showHanging: hangingVisible,
-    });
+    let plant = plantCache.get(plantId);
+    if (!plant) {
+      plant = createPlant(plantId, {
+        maxAniso,
+        loadingManager,
+        uWindTime,
+        showHanging: hangingVisible,
+      });
+      plantCache.set(plantId, plant);
+    }
     plant.group.position.set(-1.68, 0, -0.32);
     group.add(plant.group);
-    if (plant.hangGroup) {
-      group.add(plant.hangGroup);
-      plant.setHangingVisible?.(hangingVisible);
-    }
+    if (plant.hangGroup) group.add(plant.hangGroup);
+    plant.setHangingVisible?.(hangingVisible);
     const sx = plant.shadowScale?.x ?? 1.55;
     const sz = plant.shadowScale?.z ?? 1.45;
     potShadow.scale.set(sx, sz, 1);
     currentPlant = plant;
+    if (force) {
+      plantTransition = null;
+      plant.group.scale.setScalar(1);
+    } else {
+      beginSwapSettle(plant.group, 'plant');
+    }
     return plant.id;
   }
   setPlantStyle(initialRoom.plantStyle ?? ROOM_DEFAULTS.plantStyle, { force: true });
@@ -1168,13 +1436,22 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
   }
 
   function setLampStyle(id, { force = false } = {}) {
-    if (!force && currentLamp && currentLamp.id === id) return getLampConfig();
+    const lampId = getLampPreset(id).id;
+    if (!force && currentLamp && currentLamp.id === lampId) return getLampConfig();
     if (currentLamp) {
+      if (lampTransition) {
+        lampTransition.group?.scale?.setScalar?.(1);
+        lampTransition = null;
+      }
+      currentLamp.group?.scale?.setScalar?.(1);
       currentLamp.group?.removeFromParent?.();
-      currentLamp.dispose?.();
       currentLamp = null;
     }
-    const lamp = createLamp(id, { maxAniso, shadowTex, booksTopY });
+    let lamp = lampCache.get(lampId);
+    if (!lamp) {
+      lamp = createLamp(lampId, { maxAniso, shadowTex, booksTopY });
+      lampCache.set(lampId, lamp);
+    }
     lamp.group.position.copy(lanternWorldPos);
     group.add(lamp.group);
     const shScale = lamp.shadowScale ?? 0.95;
@@ -1185,6 +1462,12 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
       lanternWorldPos.z + (lamp.lightOffset?.z ?? 0),
     );
     currentLamp = lamp;
+    if (force) {
+      lampTransition = null;
+      lamp.group.scale.setScalar(1);
+    } else {
+      beginSwapSettle(lamp.group, 'lamp');
+    }
     return getLampConfig();
   }
   setLampStyle(initialRoom.lampStyle ?? ROOM_DEFAULTS.lampStyle, { force: true });
@@ -1241,6 +1524,8 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
       outdoorPlate.position.x = -1.6 - pointerX * 0.22;
       outdoorPlate.position.y = 1.95 - pointerY * 0.14;
     }
+    lampTransition = stepSwapSettle(lampTransition, dt, reducedMotion);
+    plantTransition = stepSwapSettle(plantTransition, dt, reducedMotion);
     currentLamp?.update?.(dt, flicker, reducedMotion);
     currentPlant?.update?.(dt, reducedMotion);
     cupboard?.update?.(dt, reducedMotion);
@@ -1248,17 +1533,29 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
 
   function dispose() {
     disposed = true;
+    cancelPrewarm();
+    lampTransition = null;
+    plantTransition = null;
     if (currentLamp) {
       currentLamp.group?.removeFromParent?.();
-      currentLamp.dispose?.();
       currentLamp = null;
     }
     if (currentPlant) {
       currentPlant.hangGroup?.removeFromParent?.();
       currentPlant.group?.removeFromParent?.();
-      currentPlant.dispose?.();
       currentPlant = null;
     }
+    for (const lamp of lampCache.values()) {
+      lamp.group?.removeFromParent?.();
+      lamp.dispose?.();
+    }
+    lampCache.clear();
+    for (const plant of plantCache.values()) {
+      plant.hangGroup?.removeFromParent?.();
+      plant.group?.removeFromParent?.();
+      plant.dispose?.();
+    }
+    plantCache.clear();
     cupboard?.dispose?.();
     group.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
@@ -1296,6 +1593,8 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
     setWindowTheme,
     setLampStyle,
     setPlantStyle,
+    startPrewarm,
+    isTransitioning: () => Boolean(lampTransition || plantTransition),
     setSparePaperVisible(visible) {
       const v = Boolean(visible);
       extraPaper.visible = v;

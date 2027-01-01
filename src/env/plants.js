@@ -587,7 +587,7 @@ function buildPothosPlant({ maxAniso, loadingManager, uWindTime, showHanging }) 
     return cloned;
   };
 
-  loadPothosLeavesTemplate(loadingManager)
+  const readyPromise = loadPothosLeavesTemplate(loadingManager)
     .then((leavesMesh) => {
       if (disposed) return;
 
@@ -619,6 +619,7 @@ function buildPothosPlant({ maxAniso, loadingManager, uWindTime, showHanging }) 
     id: 'pothos',
     group,
     hangGroup,
+    readyPromise,
     shadowScale: { x: 1.55, z: 1.45 },
     setHangingVisible(v) {
       hangGroup.visible = Boolean(v);

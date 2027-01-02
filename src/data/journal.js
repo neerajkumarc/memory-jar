@@ -1,8 +1,9 @@
 import { EVENTS } from '../core/contracts.js';
 import { todayKey as resolveTodayKey } from '../core/debug.js';
+import { mulberry32 } from '../core/math.js';
 import { DB_NAME, SEED_DB_NAME } from './db.js';
 import { getStorage } from './storage.js';
-import { parseAndValidateBackup } from './backup.js';
+import { cloneEntry, parseAndValidateBackup } from './backup.js';
 
 /** @typedef {import('../core/contracts.js').Entry} Entry */
 /** @typedef {import('../core/contracts.js').Rest} Rest */
@@ -29,18 +30,6 @@ const SEED_SNIPPETS = [
   'The fog hung low over the river bridge so only the top cables showed through.',
   'Mended the loose button on the grey sweater using slightly lighter thread. Good enough to wear tomorrow.',
 ];
-
-/** Deterministic PRNG (mulberry32) for reproducible seeded entries. */
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function next() {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /** Generate a short random identifier. */
 function shortId() {
@@ -142,37 +131,6 @@ function buildSeedEntries(count, today) {
 }
 
 /**
- * Convert a Blob to a base64 data URL.
- * @param {Blob} blob
- * @returns {Promise<string>}
- */
-function blobToDataUrl(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error ?? new Error('Failed to read blob'));
-    reader.readAsDataURL(blob);
-  });
-}
-
-/**
- * Convert a base64 data URL back into a Blob.
- * @param {string} dataUrl
- * @returns {Blob}
- */
-function dataUrlToBlob(dataUrl) {
-  const match = /^data:([^;,]+)?(;base64)?,(.*)$/.exec(dataUrl);
-  if (!match) throw new Error('Invalid image data URL in backup');
-  const mime = match[1] || 'image/jpeg';
-  if (!mime.startsWith('image/')) throw new Error(`Unsupported backup attachment type: ${mime}`);
-  const isBase64 = Boolean(match[2]);
-  const raw = isBase64 ? atob(match[3]) : decodeURIComponent(match[3]);
-  const bytes = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-  return new Blob([bytes], { type: mime });
-}
-
-/**
  * Pick a uniformly random integer in [0, max).
  * @param {number} max
  */
@@ -183,41 +141,6 @@ function randomIndex(max) {
     return buf[0] % max;
   }
   return Math.floor(Math.random() * max);
-}
-
-/**
- * Clone an entry safely so callers cannot mutate cached objects unexpectedly.
- * @param {Entry} entry
- * @returns {Entry}
- */
-function clonePhoto(p) {
-  const out = { blob: p.blob, width: p.width, height: p.height };
-  if (typeof p.id === 'string' && p.id) out.id = p.id;
-  if (typeof p.mime === 'string' && p.mime) out.mime = p.mime;
-  if (typeof p.x === 'number') out.x = p.x;
-  if (typeof p.y === 'number') out.y = p.y;
-  if (typeof p.scale === 'number') out.scale = p.scale;
-  if (typeof p.rot === 'number') out.rot = p.rot;
-  if (typeof p.z === 'number') out.z = p.z;
-  if (p.rawLayout && typeof p.rawLayout === 'object') {
-    out.rawLayout = { ...p.rawLayout };
-  }
-  return out;
-}
-
-function cloneEntry(entry) {
-  return {
-    id: entry.id,
-    dateKey: entry.dateKey,
-    createdAt: entry.createdAt,
-    sealedAt: entry.sealedAt ?? null,
-    text: entry.text ?? '',
-    style: entry.style ?? null,
-    photos: Array.isArray(entry.photos) ? entry.photos.map(clonePhoto) : [],
-    rest: entry.rest
-      ? { p: [...entry.rest.p], q: [...entry.rest.q] }
-      : null,
-  };
 }
 
 /**
@@ -690,48 +613,6 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
   }
 
   /**
-   * Serialize all entries into a JSON-safe backup object.
-   * Photo blobs are encoded as base64 data URLs.
-   */
-  async function exportBackup() {
-    await init();
-    const all = await storage.list();
-    const entries = await Promise.all(
-      all.map(async (entry) => {
-        const photos = await Promise.all(
-          (entry.photos ?? []).map(async (photo) => {
-            const p = {
-              dataUrl: await blobToDataUrl(photo.blob),
-              width: photo.width,
-              height: photo.height,
-            };
-            if (typeof photo.x === 'number') p.x = photo.x;
-            if (typeof photo.y === 'number') p.y = photo.y;
-            if (typeof photo.scale === 'number') p.scale = photo.scale;
-            if (typeof photo.rot === 'number') p.rot = photo.rot;
-            return p;
-          }),
-        );
-        return {
-          id: entry.id,
-          dateKey: entry.dateKey,
-          createdAt: entry.createdAt,
-          sealedAt: entry.sealedAt ?? null,
-          text: entry.text ?? '',
-          photos,
-          rest: entry.rest ? { p: [...entry.rest.p], q: [...entry.rest.q] } : null,
-        };
-      }),
-    );
-
-    return {
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      entries,
-    };
-  }
-
-  /**
    * Build a versioned v2 `.zip` backup Blob containing `data.json` and `images/*`.
    * @returns {Promise<Blob>}
    */
@@ -851,7 +732,6 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
     getSealedEntries,
     getSealedEntriesByYear,
     countSealed,
-    exportBackup,
     exportBackupZip,
     downloadBackup,
     inspectBackupFile,

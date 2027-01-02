@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import gsap from 'gsap';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeStaticGeos } from './geom.js';
+import { mulberry32 } from '../core/math.js';
 
 // ---- Spatial constants matching src/environment.js (1 unit = 10 cm, desk top y = 0) ----
 const BAY_W = 4.6;
@@ -15,7 +16,6 @@ const WALL_T = 0.10;
 const INNER_W = BAY_W - WALL_T * 2; // 4.40
 const INNER_FLOOR_Y = BAY_BOT_Y + WALL_T + 0.02; // -2.48
 const INNER_CEIL_Y = BAY_TOP_Y - WALL_T; // -0.35
-const INNER_BACK_Z = BAY_BACK_Z + WALL_T; // -0.58
 
 const DOOR_OPEN_ANGLE = THREE.MathUtils.degToRad(108);
 const DOOR_W = (INNER_W - 0.04 - 0.03) / 2; // 2.165 each with center seam gap
@@ -55,35 +55,6 @@ const PAPER_COLORS = [
   0xe4ebd8,
   0xf5e8c8,
 ];
-
-/** Deterministic Mulberry32 PRNG */
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-/** Merge positioned static BufferGeometries sharing one material into a single draw call. */
-function mergeStaticGeos(geos) {
-  const normalized = geos.map((g) => {
-    const out = g.index ? g.toNonIndexed() : g.clone();
-    for (const key of Object.keys(out.attributes)) {
-      if (key !== 'position' && key !== 'normal' && key !== 'uv') {
-        out.deleteAttribute(key);
-      }
-    }
-    g.dispose();
-    return out;
-  });
-  const merged = mergeGeometries(normalized, false);
-  for (const g of normalized) g.dispose();
-  return merged;
-}
 
 /** Shortest signed angle difference from `from` to `to` in (-PI, PI]. */
 function shortestAngleDelta(from, to) {
@@ -900,12 +871,6 @@ export function createCupboard(scene, renderer, opts = {}) {
     roughness: 0.28,
     metalness: 0.9,
     envMapIntensity: 1.0,
-  });
-
-  const bearingSteelMat = new THREE.MeshStandardMaterial({
-    color: 0xaab0b6,
-    roughness: 0.30,
-    metalness: 0.88,
   });
 
   const knobMat = new THREE.MeshStandardMaterial({

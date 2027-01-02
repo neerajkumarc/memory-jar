@@ -13,7 +13,6 @@ export const SHEET_WIDTH = 1.48;
 export const SHEET_HEIGHT = 2.10;
 export const LAYER_GAP = 0.006;
 
-const HALF_H = SHEET_HEIGHT / 2;
 const CREASE_BOTTOM_Y = -SHEET_HEIGHT / 6; // -0.35
 const CREASE_TOP_Y = SHEET_HEIGHT / 6;     // +0.35
 const CREASE_RIGHT_X = 0;
@@ -263,5 +262,3 @@ export function foldGeometry(geometry, basePositions, creases) {
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
 }
-
-export { HALF_H, CREASE_BOTTOM_Y, CREASE_TOP_Y, CREASE_RIGHT_X };

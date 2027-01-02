@@ -1,10 +1,19 @@
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
-import { getWindowPreset, getLampPreset, getPlantPreset } from '../core/roomPresets.js';
+import {
+  WINDOW_THEME_KEY,
+  LAMP_STYLE_KEY,
+  PLANT_STYLE_KEY,
+  getWindowPreset,
+  getLampPreset,
+  getPlantPreset,
+} from '../core/roomPresets.js';
 
 export const SCHEMA_VERSION = 2;
 export const ANCHOR = 'center';
 export const COORDINATE_SPACE = 'relative-0-1';
 export const PAGE_ASPECT = 1480 / 2100;
+export const MUTED_STORAGE_KEY = 'memory-jar:muted';
+export const QUALITY_STORAGE_KEY = 'memory-jar:quality';
 
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MIME_TO_EXT = Object.freeze({
@@ -64,14 +73,15 @@ export function defaultPhotoPlacement(idx, total) {
 }
 
 /**
- * Sanitize an entry id for safe use inside a zip archive path.
+ * Sanitize an identifier for safe use inside a zip or filesystem path segment.
  * @param {string} id
+ * @param {string} [fallback]
  */
-function safePathSegment(id) {
-  return String(id || 'entry')
+export function safePathSegment(id, fallback = 'entry') {
+  return String(id || fallback)
     .replace(/[^a-zA-Z0-9_-]+/g, '_')
     .replace(/^_+|_+$/g, '')
-    .slice(0, 64) || 'entry';
+    .slice(0, 64) || fallback;
 }
 
 /**
@@ -107,7 +117,7 @@ function assertFiniteIfPresent(value, label) {
  * Infer a file extension from a MIME type.
  * @param {string} mime
  */
-function extFromMime(mime) {
+export function extFromMime(mime) {
   const normalized = String(mime || 'image/jpeg').toLowerCase().split(';')[0].trim();
   return MIME_TO_EXT[normalized] ?? 'jpg';
 }
@@ -263,6 +273,63 @@ function normalizeRest(rest, entryId) {
     return n;
   });
   return { p, q };
+}
+
+function clonePhoto(p) {
+  const out = { blob: p.blob, width: p.width, height: p.height };
+  if (typeof p.id === 'string' && p.id) out.id = p.id;
+  if (typeof p.mime === 'string' && p.mime) out.mime = p.mime;
+  if (typeof p.x === 'number') out.x = p.x;
+  if (typeof p.y === 'number') out.y = p.y;
+  if (typeof p.scale === 'number') out.scale = p.scale;
+  if (typeof p.rot === 'number') out.rot = p.rot;
+  if (typeof p.z === 'number') out.z = p.z;
+  if (p.rawLayout && typeof p.rawLayout === 'object') {
+    out.rawLayout = { ...p.rawLayout };
+  }
+  return out;
+}
+
+/**
+ * Clone an entry safely so callers cannot mutate cached objects unexpectedly.
+ * @param {import('../core/contracts.js').Entry} entry
+ * @returns {import('../core/contracts.js').Entry}
+ */
+export function cloneEntry(entry) {
+  return {
+    id: entry.id,
+    dateKey: entry.dateKey,
+    createdAt: entry.createdAt,
+    sealedAt: entry.sealedAt ?? null,
+    text: entry.text ?? '',
+    style: entry.style ?? null,
+    photos: Array.isArray(entry.photos) ? entry.photos.map(clonePhoto) : [],
+    rest: entry.rest ? { p: [...entry.rest.p], q: [...entry.rest.q] } : null,
+  };
+}
+
+/**
+ * Persist validated backup settings through a storage settings adapter.
+ * @param {{ set: (key: string, value: string) => Promise<void> }} settings
+ * @param {any} imported
+ */
+export async function applyImportedSettings(settings, imported) {
+  if (!imported || typeof imported !== 'object') return;
+  if (typeof imported.muted === 'boolean') {
+    await settings.set(MUTED_STORAGE_KEY, imported.muted ? '1' : '0');
+  }
+  if (imported.quality === 'auto' || imported.quality === 'high' || imported.quality === 'low') {
+    await settings.set(QUALITY_STORAGE_KEY, imported.quality);
+  }
+  if (Object.prototype.hasOwnProperty.call(imported, 'windowTheme')) {
+    await settings.set(WINDOW_THEME_KEY, getWindowPreset(imported.windowTheme).id);
+  }
+  if (Object.prototype.hasOwnProperty.call(imported, 'lampStyle')) {
+    await settings.set(LAMP_STYLE_KEY, getLampPreset(imported.lampStyle).id);
+  }
+  if (Object.prototype.hasOwnProperty.call(imported, 'plantStyle')) {
+    await settings.set(PLANT_STYLE_KEY, getPlantPreset(imported.plantStyle).id);
+  }
 }
 
 /**

@@ -1,4 +1,11 @@
-import { buildBackupZip } from './backup.js';
+import {
+  MUTED_STORAGE_KEY,
+  QUALITY_STORAGE_KEY,
+  applyImportedSettings,
+  buildBackupZip,
+  extFromMime,
+  safePathSegment,
+} from './backup.js';
 import {
   WINDOW_THEME_KEY,
   LAMP_STYLE_KEY,
@@ -9,19 +16,6 @@ import {
 } from '../core/roomPresets.js';
 
 export const NATIVE_DB_NAME = 'memory-jar';
-export const MUTED_STORAGE_KEY = 'memory-jar:muted';
-export const QUALITY_STORAGE_KEY = 'memory-jar:quality';
-export { WINDOW_THEME_KEY, LAMP_STYLE_KEY, PLANT_STYLE_KEY };
-
-const MIME_TO_EXT = Object.freeze({
-  'image/jpeg': 'jpg',
-  'image/jpg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-  'image/gif': 'gif',
-  'image/heic': 'heic',
-  'image/heif': 'heif',
-});
 
 /** Numbered SQLite migrations (never mutate old migrations). */
 const MIGRATIONS = [
@@ -62,18 +56,6 @@ const MIGRATIONS = [
     ],
   },
 ];
-
-function safeSegment(value) {
-  return String(value || 'item')
-    .replace(/[^a-zA-Z0-9_-]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 64) || 'item';
-}
-
-function extFromMime(mime) {
-  const norm = String(mime || 'image/jpeg').toLowerCase().split(';')[0].trim();
-  return MIME_TO_EXT[norm] ?? 'jpg';
-}
 
 /**
  * Enforce that only relative paths are ever stored in SQLite.
@@ -312,25 +294,6 @@ export function createNativeStorage(opts = {}) {
     },
   };
 
-  async function applyImportedSettings(imported) {
-    if (!imported || typeof imported !== 'object') return;
-    if (typeof imported.muted === 'boolean') {
-      await settings.set(MUTED_STORAGE_KEY, imported.muted ? '1' : '0');
-    }
-    if (imported.quality === 'auto' || imported.quality === 'high' || imported.quality === 'low') {
-      await settings.set(QUALITY_STORAGE_KEY, imported.quality);
-    }
-    if (Object.prototype.hasOwnProperty.call(imported, 'windowTheme')) {
-      await settings.set(WINDOW_THEME_KEY, getWindowPreset(imported.windowTheme).id);
-    }
-    if (Object.prototype.hasOwnProperty.call(imported, 'lampStyle')) {
-      await settings.set(LAMP_STYLE_KEY, getLampPreset(imported.lampStyle).id);
-    }
-    if (Object.prototype.hasOwnProperty.call(imported, 'plantStyle')) {
-      await settings.set(PLANT_STYLE_KEY, getPlantPreset(imported.plantStyle).id);
-    }
-  }
-
   async function list() {
     await ensureDb();
     const res = await sqliteConn.query(`SELECT * FROM entries ORDER BY created_at ASC;`);
@@ -385,7 +348,7 @@ export function createNativeStorage(opts = {}) {
           ? p.mime
           : (p.blob.type && p.blob.type.startsWith('image/') ? p.blob.type : 'image/jpeg');
         const ext = extFromMime(mime);
-        const relPath = `images/${safeSegment(entry.id)}-${safeSegment(photoId)}.${ext}`;
+        const relPath = `images/${safePathSegment(entry.id, 'item')}-${safePathSegment(photoId, 'item')}.${ext}`;
         assertRelativePath(relPath);
 
         const data = await blobToBase64(p.blob);
@@ -556,7 +519,7 @@ export function createNativeStorage(opts = {}) {
     }
 
     if (applySettings && parsed.settings) {
-      await applyImportedSettings(parsed.settings);
+      await applyImportedSettings(settings, parsed.settings);
     }
 
     return {

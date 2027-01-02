@@ -36,8 +36,6 @@ let paperImgPromise = null;
 let cachedNoiseCanvas = null;
 /** @type {HTMLCanvasElement | null} */
 let cachedFiberCanvas = null;
-/** @type {CanvasRenderingContext2D | null} */
-let measureCtx = null;
 
 /**
  * Approximate maximum character count that fits on one A5 page.
@@ -70,16 +68,6 @@ export function formatDateLabel(dateKey) {
     day: 'numeric',
     year: 'numeric',
   });
-}
-
-function getMeasureCtx() {
-  if (!measureCtx && typeof document !== 'undefined') {
-    const c = document.createElement('canvas');
-    c.width = 4;
-    c.height = 4;
-    measureCtx = c.getContext('2d');
-  }
-  return measureCtx;
 }
 
 /**
@@ -145,49 +133,6 @@ function wrapText(ctx, text, maxWidth) {
   }
 
   return lines;
-}
-
-/**
- * Measure whether an entry's text fits on the A5 page given its photo count.
- * @param {{ text?: string, photos?: any[] }} entry
- * @returns {{ fits: boolean, lines: string[], maxLines: number, lineCount: number, charLimit: number }}
- */
-export function measurePage(entry) {
-  const text = entry?.text ?? '';
-  const photoCount = Array.isArray(entry?.photos) ? Math.min(entry.photos.length, 8) : 0;
-  const textBottom = photoCount > 0 ? PAGE.textBottomWithPhotos : PAGE.textBottomNoPhotos;
-  const maxLines = Math.floor((textBottom - PAGE.textTop) / PAGE.lineHeight);
-  const maxWidth = PAGE.width - 2 * PAGE.marginX;
-  const charLimit = getPageCapacity(photoCount);
-
-  const ctx = getMeasureCtx();
-  if (!ctx) {
-    // Fallback if called outside browser
-    const approxLines = text ? text.split('\n').flatMap((p) => {
-      const chunks = [];
-      for (let i = 0; i < Math.max(1, p.length); i += CHARS_PER_LINE_EST) {
-        chunks.push(p.slice(i, i + CHARS_PER_LINE_EST));
-      }
-      return chunks;
-    }) : [];
-    return {
-      fits: approxLines.length <= maxLines,
-      lines: approxLines,
-      maxLines,
-      lineCount: approxLines.length,
-      charLimit,
-    };
-  }
-
-  ctx.font = FONT_HAND;
-  const lines = wrapText(ctx, text, maxWidth);
-  return {
-    fits: lines.length <= maxLines,
-    lines,
-    maxLines,
-    lineCount: lines.length,
-    charLimit,
-  };
 }
 
 function loadPaperImage() {

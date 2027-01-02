@@ -286,14 +286,16 @@ export function createHud({
       lockBtn.addEventListener('click', async () => {
         const next = !lockOn;
         if (next) {
-          const ok = await features.unlockWithBiometrics?.();
-          if (ok === false) {
-            toast('Could not verify biometrics');
+          const res = await features.unlockWithBiometrics?.();
+          if (features.didBiometricUnlockSucceed?.(res) !== true) {
+            toast(res?.reason === 'in_progress'
+              ? 'Biometric verification already in progress'
+              : 'Could not verify biometrics — App lock unchanged');
             return;
           }
         }
-        lockOn = next;
         await features.setAppLockEnabled?.(next);
+        lockOn = next;
         if (lockLabel) lockLabel.textContent = `App lock: ${next ? 'On' : 'Off'}`;
       });
 

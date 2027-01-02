@@ -274,8 +274,6 @@ export function createAnimationSystem(ctx) {
 
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
-  let lastHoverAt = 0;
-  let wasHoveringJar = false;
 
   function placeIdleSheet(sheet) {
     sheet.mesh.position.set(
@@ -357,14 +355,6 @@ export function createAnimationSystem(ctx) {
         camTweenActive = false;
       },
     }));
-  }
-
-  function getPaperZoomPose() {
-    const p = IDLE_PAPER_TRANSFORM.position;
-    return {
-      position: new THREE.Vector3(p.x, p.y + 1.55, p.z + 0.14),
-      target: new THREE.Vector3(p.x, p.y, p.z),
-    };
   }
 
   function applyHeroFraming(instant = true) {
@@ -1613,7 +1603,6 @@ export function createAnimationSystem(ctx) {
     const hitJar = raycaster.intersectObject(jar.wobblePivot, true).length > 0;
 
     canvas.style.cursor = (hitPaper || hitSparePaper || hitPencil || hitLantern || hitDoor || hitJar) ? 'pointer' : 'default';
-    wasHoveringJar = hitJar;
   }
 
   let downX = 0;

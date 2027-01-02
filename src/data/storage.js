@@ -2,8 +2,6 @@ import { Capacitor } from '@capacitor/core';
 import { createWebStorage } from './storageWeb.js';
 import { createNativeStorage } from './storageNative.js';
 
-export { createWebStorage, createNativeStorage };
-
 /** @returns {boolean} */
 export function isNative() {
   try {
@@ -33,13 +31,3 @@ export function getStorage(opts = {}) {
   }
   return instances.get(dbName);
 }
-
-/**
- * Convenience settings accessor pointing at the default storage instance.
- */
-export const settings = {
-  get: (key) => getStorage().settings.get(key),
-  set: (key, value) => getStorage().settings.set(key, value),
-  remove: (key) => getStorage().settings.remove(key),
-  getAll: () => getStorage().settings.getAll(),
-};

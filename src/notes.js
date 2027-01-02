@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { JAR_PHYSICS } from './physics.js';
 import { getPacketMaps, disposePacketMaps } from './physics/packetTextures.js';
+import { mulberry32 } from './core/math.js';
 
 export const MAX_VISIBLE = 120;
 const DROP_TIMEOUT_SEC = 3.2;
@@ -105,56 +106,6 @@ function createFoldedSquareGeometry() {
   return geo;
 }
 
-/**
- * Create a glossy Polaroid photo memory mesh (100% opaque so it shows clearly through glass!).
- * @param {THREE.Texture} photoTex
- */
-function createJarPolaroidMesh(photoTex) {
-  const g = new THREE.Group();
-  const pw = 0.46;
-  const ph = 0.54;
-  const pt = 0.014;
-
-  const borderGeo = new THREE.BoxGeometry(pw, pt, ph);
-  const borderMat = new THREE.MeshStandardMaterial({
-    color: 0xf9f6f0,
-    roughness: 0.78,
-    metalness: 0.0,
-    transparent: false,
-  });
-  const border = new THREE.Mesh(borderGeo, borderMat);
-  border.castShadow = true;
-  border.receiveShadow = true;
-  g.add(border);
-
-  // Glossy photo face on BOTH front (+Y) and slightly smaller back/top so any tumble reads cleanly
-  const picSize = pw * 0.84;
-  const picGeo = new THREE.PlaneGeometry(picSize, picSize);
-  picGeo.rotateX(-Math.PI / 2);
-  const picMat = new THREE.MeshPhysicalMaterial({
-    map: photoTex,
-    roughness: 0.18,
-    metalness: 0.0,
-    clearcoat: 0.45,
-    clearcoatRoughness: 0.14,
-    transparent: false,
-  });
-  const picFront = new THREE.Mesh(picGeo, picMat);
-  picFront.position.set(0, pt * 0.5 + 0.001, -ph * 0.065);
-  g.add(picFront);
-
-  // Rear cream paper print backing
-  const picBack = new THREE.Mesh(
-    new THREE.PlaneGeometry(picSize, picSize),
-    new THREE.MeshStandardMaterial({ color: 0xeee8dc, roughness: 0.9, side: THREE.FrontSide }),
-  );
-  picBack.rotation.x = Math.PI / 2;
-  picBack.position.set(0, -pt * 0.5 - 0.001, -ph * 0.065);
-  g.add(picBack);
-
-  return g;
-}
-
 function isValidRest(rest) {
   return (
     rest &&
@@ -168,12 +119,12 @@ function isValidRest(rest) {
 }
 
 /**
- * Create the opaque pastel notes + polaroids manager inside the Mason jar.
+ * Create the opaque pastel notes manager inside the Mason jar.
  * Automatically uses InstancedMesh (per-instance color) for folded paper notes.
  *
  * @param {{ physics: any, scene: THREE.Scene, loadingManager?: THREE.LoadingManager }} opts
  */
-export function createNotes({ physics, scene, loadingManager }) {
+export function createNotes({ physics, scene }) {
   const geometry = createFoldedSquareGeometry();
   const maps = getPacketMaps();
 
@@ -231,8 +182,6 @@ export function createNotes({ physics, scene, loadingManager }) {
   const slotOwners = new Array(MAX_VISIBLE).fill(null);
   /** @type {Map<string, any>} */
   const liftedRecords = new Map();
-  /** @type {THREE.Texture[]} */
-  const ownedPhotoTextures = [];
   let orderCounter = 0;
 
   /** @type {any} */
@@ -242,12 +191,6 @@ export function createNotes({ physics, scene, loadingManager }) {
   let wakeElapsed = 0;
   let stirTime = 0;
   const stirDuration = 0.65;
-
-  const texLoader = new THREE.TextureLoader(loadingManager);
-
-  function clearPolaroids() {
-    // Polaroids are no longer shown inside the jar (only folded white paper notes).
-  }
 
   function createStaticPacketBody(rest, scale = 1.0) {
     if (!physics?.world || !physics?.RAPIER) return null;
@@ -458,7 +401,6 @@ export function createNotes({ physics, scene, loadingManager }) {
   function clearAll() {
     sleepWokenBodies();
     settleActiveDrop();
-    clearPolaroids();
     for (const rec of records.values()) removeStaticBody(rec);
     records.clear();
     liftedRecords.clear();
@@ -473,13 +415,7 @@ export function createNotes({ physics, scene, loadingManager }) {
    */
   function preSettleEntries(slice) {
     physics.setLidClosed?.(false);
-    let seed = 202612;
-    const rng = () => {
-      seed = (seed + 0x6d2b79f5) | 0;
-      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
+    const rng = mulberry32(202612);
 
     const active = [];
     const batchMax = 10;
@@ -547,9 +483,6 @@ export function createNotes({ physics, scene, loadingManager }) {
     flushInstances();
   }
 
-  /** No polaroids are rendered inside the jar — only folded white paper notes. */
-  function attachPolaroidsForEntries() {}
-
   /**
    * Build in-memory preview entries for `?demo=40` (never touches IndexedDB!).
    * @param {number} count
@@ -614,8 +547,6 @@ export function createNotes({ physics, scene, loadingManager }) {
       }
       flushInstances();
     }
-
-    attachPolaroidsForEntries(slice);
   }
 
   function drop(id, opts = {}) {
@@ -792,7 +723,6 @@ export function createNotes({ physics, scene, loadingManager }) {
     isActive: () => Boolean(activeDrop) || wokenBodies.length > 0 || stirTime > 0,
     dispose() {
       settleActiveDrop();
-      clearPolaroids();
       for (const rec of records.values()) removeStaticBody(rec);
       records.clear();
       instancedMesh.removeFromParent();

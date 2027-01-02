@@ -10,7 +10,13 @@ import {
   setMeta as idbSetMeta,
   clearAll,
 } from './db.js';
-import { buildBackupZip } from './backup.js';
+import {
+  MUTED_STORAGE_KEY,
+  QUALITY_STORAGE_KEY,
+  applyImportedSettings,
+  buildBackupZip,
+  cloneEntry,
+} from './backup.js';
 import {
   WINDOW_THEME_KEY,
   LAMP_STYLE_KEY,
@@ -19,38 +25,6 @@ import {
   getLampPreset,
   getPlantPreset,
 } from '../core/roomPresets.js';
-
-export const MUTED_STORAGE_KEY = 'memory-jar:muted';
-export const QUALITY_STORAGE_KEY = 'memory-jar:quality';
-export { WINDOW_THEME_KEY, LAMP_STYLE_KEY, PLANT_STYLE_KEY };
-
-function clonePhoto(p) {
-  const out = { blob: p.blob, width: p.width, height: p.height };
-  if (typeof p.id === 'string' && p.id) out.id = p.id;
-  if (typeof p.mime === 'string' && p.mime) out.mime = p.mime;
-  if (typeof p.x === 'number') out.x = p.x;
-  if (typeof p.y === 'number') out.y = p.y;
-  if (typeof p.scale === 'number') out.scale = p.scale;
-  if (typeof p.rot === 'number') out.rot = p.rot;
-  if (typeof p.z === 'number') out.z = p.z;
-  if (p.rawLayout && typeof p.rawLayout === 'object') {
-    out.rawLayout = { ...p.rawLayout };
-  }
-  return out;
-}
-
-function cloneEntry(entry) {
-  return {
-    id: entry.id,
-    dateKey: entry.dateKey,
-    createdAt: entry.createdAt,
-    sealedAt: entry.sealedAt ?? null,
-    text: entry.text ?? '',
-    style: entry.style ?? null,
-    photos: Array.isArray(entry.photos) ? entry.photos.map(clonePhoto) : [],
-    rest: entry.rest ? { p: [...entry.rest.p], q: [...entry.rest.q] } : null,
-  };
-}
 
 /**
  * Create the IndexedDB + localStorage storage implementation for web.
@@ -132,25 +106,6 @@ export function createWebStorage({ dbName = DB_NAME } = {}) {
       return out;
     },
   };
-
-  async function applyImportedSettings(imported) {
-    if (!imported || typeof imported !== 'object') return;
-    if (typeof imported.muted === 'boolean') {
-      await settings.set(MUTED_STORAGE_KEY, imported.muted ? '1' : '0');
-    }
-    if (imported.quality === 'auto' || imported.quality === 'high' || imported.quality === 'low') {
-      await settings.set(QUALITY_STORAGE_KEY, imported.quality);
-    }
-    if (Object.prototype.hasOwnProperty.call(imported, 'windowTheme')) {
-      await settings.set(WINDOW_THEME_KEY, getWindowPreset(imported.windowTheme).id);
-    }
-    if (Object.prototype.hasOwnProperty.call(imported, 'lampStyle')) {
-      await settings.set(LAMP_STYLE_KEY, getLampPreset(imported.lampStyle).id);
-    }
-    if (Object.prototype.hasOwnProperty.call(imported, 'plantStyle')) {
-      await settings.set(PLANT_STYLE_KEY, getPlantPreset(imported.plantStyle).id);
-    }
-  }
 
   async function list() {
     const db = await ensureDb();
@@ -238,7 +193,7 @@ export function createWebStorage({ dbName = DB_NAME } = {}) {
     await tx.done;
 
     if (applySettings && parsed.settings) {
-      await applyImportedSettings(parsed.settings);
+      await applyImportedSettings(settings, parsed.settings);
     }
 
     return {

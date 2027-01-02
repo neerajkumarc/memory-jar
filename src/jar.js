@@ -5,6 +5,7 @@ import {
   createGlassRoughnessMap,
   createKnurlBumpMap,
 } from './jar/textures.js';
+import { mulberry32 } from './core/math.js';
 
 /**
  * Wide-mouth Mason jar dimensions matching Image 2 (1 world unit = 10 cm).
@@ -24,18 +25,6 @@ export const JAR_DIMENSIONS = Object.freeze({
   mouthY: 1.98,
   mouthRadius: 0.505,
 });
-
-/** Deterministic Mulberry32 PRNG */
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /**
  * Wide-mouth Mason jar closed double-wall LatheGeometry profile (FrontSide outward winding):

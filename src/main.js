@@ -21,6 +21,9 @@ import {
 } from './core/roomPresets.js';
 import { createLoadingOverlay, createDebugPanel } from './ui.js';
 import { initUiHaptics } from './ui/haptics.js';
+import { initNativePlatform, resolveBackAction } from './native/platform.js';
+import { showLockScreen, hideLockScreen, isLockScreenVisible } from './ui/lockScreen.js';
+import { isPrivacyPolicyOpen, closePrivacyPolicy } from './ui/privacy.js';
 
 const ROOM_SETTING_STORAGE_KEYS = {
   windowTheme: WINDOW_THEME_KEY,
@@ -355,6 +358,20 @@ async function boot() {
   const preventGesture = (e) => e.preventDefault();
   canvas.addEventListener('gesturestart', preventGesture, { passive: false });
 
+  let requiresUnlock = false;
+  function presentLockScreen(features) {
+    showLockScreen({
+      onUnlock: async () => {
+        requiresUnlock = true;
+        const res = await features.unlockWithBiometrics?.();
+        if (features.didBiometricUnlockSucceed?.(res) === true) {
+          requiresUnlock = false;
+          hideLockScreen();
+        }
+      },
+    });
+  }
+
   // Native boot hooks (no-op on web)
   import('./data/storage.js')
     .then(async ({ isNative }) => {
@@ -366,13 +383,8 @@ async function boot() {
         animation?.openEditor?.();
       });
       if (await features.isAppLockEnabled?.()) {
-        const { showLockScreen, hideLockScreen } = await import('./ui/lockScreen.js');
-        showLockScreen({
-          onUnlock: async () => {
-            const ok = await features.unlockWithBiometrics?.();
-            if (ok) hideLockScreen();
-          },
-        });
+        requiresUnlock = true;
+        presentLockScreen(features);
       }
     })
     .catch(() => {});
@@ -384,77 +396,91 @@ async function boot() {
   const { initLongPressTooltips } = await import('./ui/tooltip.js');
   const disposeTooltips = initLongPressTooltips();
   let nativePlatform = null;
-  import('./native/platform.js')
-    .then(async ({ initNativePlatform }) => {
-      nativePlatform = await initNativePlatform({
-        onBack: () => {
-          import('./ui/lockScreen.js')
-            .then((m) => { if (m.isLockScreenVisible?.()) return; })
-            .catch(() => {});
-          import('./ui/privacy.js')
-            .then((m) => {
-              if (m.isPrivacyPolicyOpen?.()) m.closePrivacyPolicy();
-            })
-            .catch(() => {});
-          if (animation?.state?.get?.() !== 'IDLE') {
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-            return true;
-          }
-          return false;
-        },
-        onBackground: () => {
-          running = false;
-          if (rafId) cancelAnimationFrame(rafId);
-          if (idleTimer) clearTimeout(idleTimer);
-          rafId = 0;
-          idleTimer = 0;
-          import('./ui/sound.js')
-            .then((s) => s.pauseForBackground?.())
-            .catch(() => {});
-          import('./native/features.js')
-            .then(async (f) => {
-              f.markAppBackgrounded?.();
-              if (await f.isAppLockEnabled?.()) {
-                const { showLockScreen, hideLockScreen } = await import('./ui/lockScreen.js');
-                showLockScreen({
-                  onUnlock: async () => {
-                    const ok = await f.unlockWithBiometrics?.();
-                    if (ok) hideLockScreen();
-                  },
-                });
-              }
-            })
-            .catch(() => {});
-        },
-        onForeground: () => {
-          import('./ui/sound.js')
-            .then((s) => s.resumeFromBackground?.())
-            .catch(() => {});
-          import('./native/features.js')
-            .then(async (f) => {
-              const lockOn = await f.isAppLockEnabled?.();
-              if (lockOn && (await f.shouldLockOnResume?.())) {
-                const { showLockScreen, hideLockScreen } = await import('./ui/lockScreen.js');
-                showLockScreen({
-                  onUnlock: async () => {
-                    const ok = await f.unlockWithBiometrics?.();
-                    if (ok) hideLockScreen();
-                  },
-                });
-              } else if (lockOn) {
-                const { hideLockScreen } = await import('./ui/lockScreen.js');
-                hideLockScreen();
-              }
-            })
-            .catch(() => {});
-          if (!document.hidden && !running) {
-            running = true;
-            lastPointerAt = performance.now();
-            clock.getDelta();
-            if (!rafId) rafId = requestAnimationFrame(frame);
-          }
-        },
+  initNativePlatform({
+    onBack: () => {
+      const action = resolveBackAction({
+        lockScreenVisible: isLockScreenVisible(),
+        privacyOpen: isPrivacyPolicyOpen(),
+        backupOpen: Boolean(document.querySelector('.mj-backup-overlay:not([hidden])')),
+        duplicateModalOpen: Boolean(document.querySelector('.mj-duplicate-modal')),
+        menuOpen: Boolean(document.querySelector('.mj-popover:not([hidden])')),
+        customizeOpen: Boolean(document.querySelector('.mj-customize:not([hidden])')),
+        calendarOpen: Boolean(document.querySelector('.mj-calendar:not([hidden])')),
+        cupboardOpen: Boolean(document.querySelector('.mj-cupboard-bar:not([hidden])')),
+        appState: animation?.state?.get?.() ?? 'BOOT',
       });
+      if (action === 'exit') return false;
+      if (action === 'close-privacy') {
+        closePrivacyPolicy();
+      } else if (action === 'close-backup') {
+        document.querySelector('.mj-backup-overlay:not([hidden]) .mj-btn-ghost')?.click();
+      } else if (action === 'cancel-duplicate') {
+        document.querySelector('.mj-duplicate-modal .mj-btn-ghost')?.click();
+      } else if (action === 'close-menu') {
+        document.querySelector('.mj-hud-top-right .mj-icon-btn[aria-haspopup="menu"][aria-expanded="true"]')?.click();
+      } else if (action === 'close-customize') {
+        document.querySelector('.mj-customize:not([hidden]) .mj-customize-close')?.click();
+      } else if (action === 'close-calendar') {
+        document.querySelector('.mj-calendar-backdrop')?.click();
+      } else if (action === 'back-editor') {
+        const cancel = document.querySelector('.mj-editor-overlay .mj-confirm-row:not([hidden]) .mj-btn-ghost');
+        if (cancel) cancel.click();
+        else document.querySelector('.mj-editor-overlay .mj-btn-draft')?.click();
+      } else if (action === 'back-reader') {
+        const keep = document.querySelector('.mj-reader-overlay .mj-forget-confirm:not([hidden]) .mj-btn-ghost');
+        if (keep) keep.click();
+        else document.querySelector('.mj-reader-overlay .mj-btn-seal')?.click();
+      } else if (action === 'close-cupboard') {
+        animation?.closeCupboard?.();
+      }
+      return true;
+    },
+    onBackground: () => {
+      running = false;
+      if (rafId) cancelAnimationFrame(rafId);
+      if (idleTimer) clearTimeout(idleTimer);
+      rafId = 0;
+      idleTimer = 0;
+      import('./ui/sound.js')
+        .then((s) => s.pauseForBackground?.())
+        .catch(() => {});
+      import('./native/features.js')
+        .then(async (f) => {
+          f.markAppBackgrounded?.();
+          if (await f.isAppLockEnabled?.()) {
+            presentLockScreen(f);
+          }
+        })
+        .catch(() => {});
+    },
+    onForeground: () => {
+      import('./ui/sound.js')
+        .then((s) => s.resumeFromBackground?.())
+        .catch(() => {});
+      import('./native/features.js')
+        .then(async (f) => {
+          const lockOn = await f.isAppLockEnabled?.();
+          if (!lockOn) {
+            requiresUnlock = false;
+            hideLockScreen();
+          } else if (requiresUnlock || (await f.shouldLockOnResume?.())) {
+            requiresUnlock = true;
+            presentLockScreen(f);
+          } else {
+            hideLockScreen();
+          }
+        })
+        .catch(() => {});
+      if (!document.hidden && !running) {
+        running = true;
+        lastPointerAt = performance.now();
+        clock.getDelta();
+        if (!rafId) rafId = requestAnimationFrame(frame);
+      }
+    },
+  })
+    .then((cleanup) => {
+      nativePlatform = cleanup;
     })
     .catch(() => { /* web fallback or platform module not present */ });
 
@@ -523,7 +549,7 @@ async function boot() {
     canvas.removeEventListener('gesturestart', preventGesture);
     disposeTooltips?.();
     disposeUiHaptics?.();
-    nativePlatform?.dispose?.();
+    nativePlatform?.();
     debugHandles?.gui?.destroy?.();
     debugHandles?.badge?.remove?.();
     animation.dispose();

@@ -1,21 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-
-/**
- * Deterministic Mulberry32 PRNG so every procedural plant stays hand-styled and reproducible.
- * @param {number} seed
- */
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+import { mergeStaticGeos } from './geom.js';
+import { mulberry32 } from '../core/math.js';
 
 /**
  * Configure a CanvasTexture with wrapping, tiling, anisotropy, and color space.
@@ -33,26 +19,6 @@ function cfgTex(tex, rx, ry, maxAniso, isSRGB) {
   tex.colorSpace = isSRGB ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.needsUpdate = true;
   return tex;
-}
-
-/** Merge BufferGeometries sharing one material into a single draw call. */
-function mergeStaticGeos(geos) {
-  const normalized = geos.map((g) => {
-    const out = g.index ? g.toNonIndexed() : g.clone();
-    for (const key of Object.keys(out.attributes)) {
-      if (key !== 'position' && key !== 'normal' && key !== 'uv') out.deleteAttribute(key);
-    }
-    if (!out.attributes.normal) out.computeVertexNormals();
-    if (!out.attributes.uv) {
-      const n = out.attributes.position.count;
-      out.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
-    }
-    g.dispose();
-    return out;
-  });
-  const merged = mergeGeometries(normalized, false);
-  for (const g of normalized) g.dispose();
-  return merged;
 }
 
 /** Tracks geometries, materials, and textures owned by one plant instance for clean disposal. */

@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createLamp } from './env/lamps.js';
 import { createPlant } from './env/plants.js';
 import { createCupboard } from './env/cupboard.js';
+import { mergeStaticGeos } from './env/geom.js';
+import { mulberry32 } from './core/math.js';
 import {
   LAMP_PRESETS,
   PLANT_PRESETS,
@@ -13,34 +14,6 @@ import {
   getLampPreset,
   getPlantPreset,
 } from './core/roomPresets.js';
-
-/** Merge positioned/rotated BufferGeometries sharing one material into a single draw call. */
-function mergeStaticGeos(geos) {
-  const normalized = geos.map((g) => {
-    const out = g.index ? g.toNonIndexed() : g.clone();
-    // Keep only position/normal/uv so mixed indexed/non-indexed/RoundedBoxGeometries merge cleanly
-    for (const key of Object.keys(out.attributes)) {
-      if (key !== 'position' && key !== 'normal' && key !== 'uv') out.deleteAttribute(key);
-    }
-    g.dispose();
-    return out;
-  });
-  const merged = mergeGeometries(normalized, false);
-  for (const g of normalized) g.dispose();
-  return merged;
-}
-
-/** Deterministic Mulberry32 PRNG */
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /**
  * Configure a PBR texture with tiling, anisotropy, and proper color space.
@@ -134,200 +107,6 @@ function createPlasterTextures(maxAniso) {
     colorMap: cfgTex(new THREE.CanvasTexture(col), 2, 1.5, maxAniso, true),
     roughnessMap: cfgTex(new THREE.CanvasTexture(rgh), 2, 1.5, maxAniso, false),
   };
-}
-
-/** Speckled matte-white stoneware ceramic texture for the pothos pot */
-function createSpeckledPotTextures(maxAniso) {
-  const size = 512;
-  const rng = mulberry32(9913);
-  const col = document.createElement('canvas');
-  col.width = size;
-  col.height = size;
-  const cCtx = col.getContext('2d');
-
-  const rgh = document.createElement('canvas');
-  rgh.width = size;
-  rgh.height = size;
-  const rCtx = rgh.getContext('2d');
-
-  const g = cCtx.createLinearGradient(0, 0, 0, size);
-  g.addColorStop(0.0, '#eae3d6');
-  g.addColorStop(0.65, '#dfd5c5');
-  g.addColorStop(1.0, '#cfc3b0');
-  cCtx.fillStyle = g;
-  cCtx.fillRect(0, 0, size, size);
-
-  rCtx.fillStyle = '#d4d4d4';
-  rCtx.fillRect(0, 0, size, size);
-
-  // Subtle horizontal wheel-thrown ceramic rings
-  for (let y = 0; y < size; y += 3) {
-    cCtx.fillStyle = rng() > 0.5 ? 'rgba(255,252,245,0.06)' : 'rgba(130,114,96,0.045)';
-    cCtx.fillRect(0, y, size, 1 + rng() * 2);
-  }
-
-  // Natural iron speckles
-  for (let i = 0; i < 1200; i++) {
-    const x = rng() * size;
-    const y = rng() * size;
-    const r = 0.6 + rng() * 1.9;
-    cCtx.fillStyle = rng() > 0.25 ? 'rgba(98,82,66,0.48)' : 'rgba(250,245,235,0.35)';
-    cCtx.beginPath();
-    cCtx.arc(x, y, r, 0, Math.PI * 2);
-    cCtx.fill();
-
-    rCtx.fillStyle = 'rgba(195,195,195,0.5)';
-    rCtx.beginPath();
-    rCtx.arc(x, y, r, 0, Math.PI * 2);
-    rCtx.fill();
-  }
-
-  const colorMap = cfgTex(new THREE.CanvasTexture(col), 1, 1, maxAniso, true);
-  const roughnessMap = cfgTex(new THREE.CanvasTexture(rgh), 1, 1, maxAniso, false);
-  return { colorMap, roughnessMap };
-}
-
-/** Rich veined golden-pothos leaf texture */
-function createPothosLeafTextures(maxAniso, blurry = false) {
-  const size = 256;
-  const rng = mulberry32(blurry ? 5099 : 4077);
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d');
-
-  if (blurry) ctx.filter = 'blur(5px)';
-
-  const g = ctx.createLinearGradient(0, size, 0, 0);
-  g.addColorStop(0.0, '#3e6228');
-  g.addColorStop(0.45, '#5b8233');
-  g.addColorStop(0.85, '#789c42');
-  g.addColorStop(1.0, '#8ead4d');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, size, size);
-
-  // Soft sunlit variegation splashes
-  for (let i = 0; i < 24; i++) {
-    const x = rng() * size;
-    const y = rng() * size;
-    const r = 12 + rng() * 34;
-    const vg = ctx.createRadialGradient(x, y, 0, x, y, r);
-    vg.addColorStop(0, rng() > 0.4 ? 'rgba(164, 192, 92, 0.24)' : 'rgba(62, 92, 34, 0.16)');
-    vg.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = vg;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Central midrib vein & curved lateral veins
-  ctx.strokeStyle = 'rgba(182, 206, 114, 0.55)';
-  ctx.lineWidth = 3.2;
-  ctx.beginPath();
-  ctx.moveTo(size * 0.5, size);
-  ctx.quadraticCurveTo(size * 0.51, size * 0.5, size * 0.5, size * 0.05);
-  ctx.stroke();
-
-  ctx.lineWidth = 1.6;
-  ctx.strokeStyle = 'rgba(176, 198, 108, 0.36)';
-  for (let i = 1; i <= 5; i++) {
-    const y = size * (0.86 - i * 0.14);
-    for (const dir of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(size * 0.5, y);
-      ctx.quadraticCurveTo(size * 0.5 + dir * 48, y - 14, size * 0.5 + dir * 95, y - 42);
-      ctx.stroke();
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAniso;
-  return tex;
-}
-
-/**
- * Create a pierced botanical/floral ceramic lattice alpha cutout texture for the lantern.
- * Solid cream ceramic bridges surround warm golden petal cutouts (`alphaTest: 0.45`).
- */
-function createLanternLatticeTextures(maxAniso) {
-  const w = 1024;
-  const h = 512;
-  const col = document.createElement('canvas');
-  col.width = w;
-  col.height = h;
-  const cCtx = col.getContext('2d');
-
-  // Cream stoneware ceramic base with full opacity
-  cCtx.fillStyle = '#efe9df';
-  cCtx.fillRect(0, 0, w, h);
-
-  // Subtle speckle noise on ceramic surface
-  const rng = mulberry32(2237);
-  for (let i = 0; i < 1600; i++) {
-    const x = rng() * w;
-    const y = rng() * h;
-    cCtx.fillStyle = rng() > 0.35 ? 'rgba(165,148,128,0.16)' : 'rgba(255,252,244,0.2)';
-    cCtx.fillRect(x, y, 2, 2);
-  }
-
-  // Punch pierced scalloped petal holes (FULL alpha=1.0 destination-out -> true 0 alpha cutouts!)
-  cCtx.globalCompositeOperation = 'destination-out';
-  cCtx.fillStyle = 'rgba(0, 0, 0, 1.0)';
-  const rows = 5;
-  const cols = 12;
-  const yStart = h * 0.10;
-  const yEnd = h * 0.90;
-  const rowH = (yEnd - yStart) / rows;
-  const colW = w / cols;
-
-  const drawCutouts = (scaleMult = 1.0) => {
-    for (let r = 0; r < rows; r++) {
-      const cy = yStart + (r + 0.5) * rowH;
-      const rowScale = Math.sin(((r + 0.65) / (rows + 0.3)) * Math.PI);
-      const offset = (r % 2) * (colW * 0.5);
-
-      for (let c = -1; c <= cols; c++) {
-        const cx = c * colW + offset + colW * 0.5;
-        const petalR = Math.min(colW * 0.25, rowH * 0.31) * (0.72 + rowScale * 0.34) * scaleMult;
-        for (const ang of [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5]) {
-          cCtx.save();
-          cCtx.translate(cx, cy);
-          cCtx.rotate(ang + Math.PI * 0.25);
-          cCtx.beginPath();
-          cCtx.moveTo(0, -petalR * 0.16);
-          cCtx.quadraticCurveTo(petalR * 0.74, -petalR * 0.56, 0, -petalR * 1.6);
-          cCtx.quadraticCurveTo(-petalR * 0.74, -petalR * 0.56, 0, -petalR * 0.16);
-          cCtx.fill();
-          cCtx.restore();
-        }
-        cCtx.save();
-        cCtx.translate(cx + colW * 0.5, cy);
-        cCtx.beginPath();
-        cCtx.ellipse(0, 0, colW * 0.13 * scaleMult, rowH * 0.18 * (0.65 + rowScale * 0.35) * scaleMult, 0, 0, Math.PI * 2);
-        cCtx.fill();
-        cCtx.restore();
-      }
-    }
-  };
-
-  // First draw warm slightly-darkened ceramic bevel ring around every cutout hole
-  cCtx.globalCompositeOperation = 'source-atop';
-  cCtx.fillStyle = 'rgba(165, 138, 108, 0.45)';
-  drawCutouts(1.16);
-
-  // Now punch crisp full alpha=0 holes straight through the ceramic!
-  cCtx.globalCompositeOperation = 'destination-out';
-  cCtx.fillStyle = 'rgba(0, 0, 0, 1.0)';
-  drawCutouts(1.0);
-  cCtx.globalCompositeOperation = 'source-over';
-
-  const tex = new THREE.CanvasTexture(col);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = maxAniso;
-  return tex;
 }
 
 /** Smooth high-resolution cream paper-edge texture (zero harsh horizontal banding!) */
@@ -490,66 +269,6 @@ function createPastelNoteTexture(hex, seed) {
   return tex;
 }
 
-/** Build a true curved heart-shaped pothos leaf BufferGeometry */
-function createHeartLeafGeometry() {
-  const shape = new THREE.Shape();
-  shape.moveTo(0, 0);
-  // Left lobe curving gracefully out and down to a soft pointed tip
-  shape.bezierCurveTo(-0.08, 0.08, -0.24, 0.06, -0.26, -0.10);
-  shape.bezierCurveTo(-0.27, -0.26, -0.12, -0.44, 0, -0.58);
-  // Right lobe mirroring back to the stem notch
-  shape.bezierCurveTo(0.12, -0.44, 0.27, -0.26, 0.26, -0.10);
-  shape.bezierCurveTo(0.24, 0.06, 0.08, 0.08, 0, 0);
-
-  const geo = new THREE.ShapeGeometry(shape, 14);
-  // Normalize UVs to [0,1] for the leaf vein map
-  const pos = geo.attributes.position;
-  const uv = geo.attributes.uv;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    // Smooth rounded cup across midrib (no sharp seam!) and gentle tip droop
-    const cup = (x * x) * 1.15;
-    const droop = -y * y * 0.28;
-    const wave = Math.sin(x * 9) * Math.abs(y) * 0.015;
-    pos.setZ(i, cup - droop * 0.52 + wave);
-    uv.setXY(i, (x + 0.27) / 0.54, 1.0 - (y + 0.58) / 0.66);
-  }
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/**
- * Inject gentle vertex-shader wind sway into a leaf material using onBeforeCompile.
- * @param {THREE.MeshStandardMaterial} mat
- * @param {{ value: number }} uTime
- * @param {number} [amp]
- */
-function attachLeafWindShader(mat, uTime, amp = 0.032) {
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uWindTime = uTime;
-    shader.uniforms.uWindAmp = { value: amp };
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-         uniform float uWindTime;
-         uniform float uWindAmp;`,
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-         vec4 worldLeafPos = modelMatrix * vec4(transformed, 1.0);
-         float tipWeight = clamp(abs(uv.y - 1.0), 0.0, 1.0);
-         float swayPhase = worldLeafPos.x * 1.9 + worldLeafPos.y * 1.3 + worldLeafPos.z * 1.1;
-         float gust = sin(uWindTime * 1.15 + swayPhase) * 0.65 + sin(uWindTime * 2.35 + swayPhase * 1.7) * 0.35;
-         transformed.x += gust * uWindAmp * tipWeight;
-         transformed.z += cos(uWindTime * 0.92 + swayPhase * 1.2) * uWindAmp * 0.75 * tipWeight;`,
-      );
-  };
-  mat.customProgramCacheKey = () => `leaf-wind-${amp.toFixed(3)}`;
-}
-
 /** Build a soft rectangular note resting on the oak sill with subtle organic edge curl */
 function createCurledNoteGeometry(w, d, curlCorner = 1, maxLift = 0.009) {
   const geo = new THREE.PlaneGeometry(w, d, 14, 14);
@@ -565,62 +284,6 @@ function createCurledNoteGeometry(w, d, curlCorner = 1, maxLift = 0.009) {
   }
   geo.computeVertexNormals();
   return geo;
-}
-
-/** Build a flat Polaroid photo prop resting on the windowsill */
-function createPolaroidProp(photoTex, shadowTex, pos, rotY, scale = 1.0) {
-  const group = new THREE.Group();
-  group.name = 'sillPolaroid';
-
-  const frameW = 0.62 * scale;
-  const frameD = 0.74 * scale;
-  const frameH = 0.012;
-
-  const borderGeo = new RoundedBoxGeometry(frameW, frameH, frameD, 2, 0.003);
-  const borderMat = new THREE.MeshStandardMaterial({
-    color: 0xf7f4ee,
-    roughness: 0.78,
-    metalness: 0.0,
-  });
-  const border = new THREE.Mesh(borderGeo, borderMat);
-  border.position.y = frameH * 0.5;
-  border.castShadow = true;
-  border.receiveShadow = true;
-  group.add(border);
-
-  // Glossy photo inset (leaving wide classic Polaroid chin at +Z front)
-  const picW = frameW * 0.87;
-  const picD = frameW * 0.87;
-  const picGeo = new THREE.PlaneGeometry(picW, picD);
-  picGeo.rotateX(-Math.PI / 2);
-  const picMat = new THREE.MeshPhysicalMaterial({
-    map: photoTex,
-    roughness: 0.44,
-    metalness: 0.0,
-    clearcoat: 0.12,
-    clearcoatRoughness: 0.36,
-  });
-  const pic = new THREE.Mesh(picGeo, picMat);
-  pic.position.set(0, frameH + 0.001, -frameD * 0.065);
-  pic.receiveShadow = true;
-  group.add(pic);
-
-  // Soft baked contact shadow
-  const shGeo = new THREE.PlaneGeometry(frameW * 1.24, frameD * 1.24);
-  shGeo.rotateX(-Math.PI / 2);
-  const shMat = new THREE.MeshBasicMaterial({
-    map: shadowTex,
-    transparent: true,
-    opacity: 0.62,
-    depthWrite: false,
-  });
-  const sh = new THREE.Mesh(shGeo, shMat);
-  sh.position.set(0.03, 0.0015, 0.02);
-  group.add(sh);
-
-  group.position.set(pos.x, 0, pos.z);
-  group.rotation.y = rotY;
-  return group;
 }
 
 /** Build the yellow wooden pencil with brass ferrule, crimped rings & pink eraser */

@@ -211,6 +211,16 @@ export async function checkBiometricAvailable() {
 }
 
 /**
+ * Strict check for `unlockWithBiometrics()` result objects so cancelled, failed,
+ * in-progress, or malformed values never grant unlock or enable App Lock.
+ * @param {unknown} result
+ * @returns {boolean}
+ */
+export function didBiometricUnlockSucceed(result) {
+  return result?.ok === true;
+}
+
+/**
  * Prompt Face ID / Touch ID / fingerprint with device passcode fallback.
  * @returns {Promise<{ ok: boolean, reason?: string }>}
  */

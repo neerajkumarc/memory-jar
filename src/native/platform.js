@@ -1,6 +1,37 @@
 import { Capacitor } from '@capacitor/core';
 
 /**
+ * Decide what Android hardware back should do in strict top-to-bottom overlay priority.
+ * @param {{
+ *   lockScreenVisible?: boolean,
+ *   privacyOpen?: boolean,
+ *   backupOpen?: boolean,
+ *   duplicateModalOpen?: boolean,
+ *   menuOpen?: boolean,
+ *   customizeOpen?: boolean,
+ *   calendarOpen?: boolean,
+ *   cupboardOpen?: boolean,
+ *   appState?: string,
+ * }} [ui]
+ * @returns {'consume' | 'close-privacy' | 'close-backup' | 'cancel-duplicate' | 'close-menu' | 'close-customize' | 'close-calendar' | 'close-cupboard' | 'back-editor' | 'back-reader' | 'exit'}
+ */
+export function resolveBackAction(ui = {}) {
+  if (ui.lockScreenVisible) return 'consume';
+  if (ui.privacyOpen) return 'close-privacy';
+  if (ui.backupOpen) return 'close-backup';
+  if (ui.duplicateModalOpen) return 'cancel-duplicate';
+  if (ui.menuOpen) return 'close-menu';
+  if (ui.customizeOpen) return 'close-customize';
+  if (ui.calendarOpen) return 'close-calendar';
+  const appState = ui.appState ?? 'IDLE';
+  if (appState === 'WRITING') return 'back-editor';
+  if (appState === 'READING') return 'back-reader';
+  if (appState !== 'IDLE') return 'consume';
+  if (ui.cupboardOpen) return 'close-cupboard';
+  return 'exit';
+}
+
+/**
  * Initialize native Capacitor platform listeners (Keyboard, Android back button, App lifecycle).
  * Safe no-op on web builds (`!Capacitor.isNativePlatform()`).
  *

@@ -1,16 +1,5 @@
 import * as THREE from 'three';
-
-/** Deterministic Mulberry32 PRNG */
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+import { mulberry32 } from '../core/math.js';
 
 /**
  * Simple value noise helper for organic fiber & paper mottling.
@@ -251,28 +240,6 @@ function buildPacketMaps() {
   }
   actx.restore();
 
-  // Layered open-edge striations at the very top/bottom edge strip (used by side wall UVs!)
-  const edgeCanvas = document.createElement('canvas');
-  edgeCanvas.width = 256;
-  edgeCanvas.height = 128;
-  const ectx = edgeCanvas.getContext('2d');
-  ectx.fillStyle = '#d4c6ae';
-  ectx.fillRect(0, 0, 256, 128);
-  const layers = 6;
-  for (let i = 0; i < layers; i++) {
-    const y0 = (i / layers) * 128;
-    const lh = 128 / layers;
-    // Deep shadow crease between folded paper sheets
-    const grad = ectx.createLinearGradient(0, y0, 0, y0 + lh);
-    grad.addColorStop(0.0, '#7c6a56');
-    grad.addColorStop(0.18, '#d9cbb3');
-    grad.addColorStop(0.55, '#e8dcc6');
-    grad.addColorStop(0.84, '#c7b69d');
-    grad.addColorStop(1.0, '#6b5a47');
-    ectx.fillStyle = grad;
-    ectx.fillRect(0, y0, 256, lh);
-  }
-
   const albedoMap = new THREE.CanvasTexture(albedoCanvas);
   albedoMap.colorSpace = THREE.SRGBColorSpace;
   albedoMap.anisotropy = 4;
@@ -285,24 +252,16 @@ function buildPacketMaps() {
 
   const normalMap = heightToNormalTexture(height, size, 2.8);
 
-  const edgeMap = new THREE.CanvasTexture(edgeCanvas);
-  edgeMap.colorSpace = THREE.SRGBColorSpace;
-  edgeMap.wrapS = THREE.RepeatWrapping;
-  edgeMap.wrapT = THREE.ClampToEdgeWrapping;
-  edgeMap.anisotropy = 4;
-
   return {
     albedoMap,
     roughnessMap,
     aoMap,
     normalMap,
-    edgeMap,
     dispose() {
       albedoMap.dispose();
       roughnessMap.dispose();
       aoMap.dispose();
       normalMap.dispose();
-      edgeMap.dispose();
     },
   };
 }

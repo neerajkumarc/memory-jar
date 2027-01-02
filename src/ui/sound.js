@@ -55,6 +55,7 @@ function writeMutedPref(muted) {
 
 let unlocked = false;
 let muted = readMutedPref();
+let userChangedMuted = false;
 /** @type {Map<string, HTMLAudioElement>} */
 const cache = new Map();
 // Reusable cloned SFX nodes (one per sound) to cap <audio> allocations.
@@ -123,11 +124,12 @@ if (typeof document !== 'undefined') {
 
 bindUnlockListeners();
 
-// On native launch, hydrate muted preference from @capacitor/preferences so it stays authoritative
+// On native launch, hydrate muted preference once from @capacitor/preferences so it stays authoritative
 import('../data/storage.js')
   .then(async ({ isNative, getStorage }) => {
-    if (!isNative()) return;
+    if (!isNative() || userChangedMuted) return;
     const saved = await getStorage().settings?.get?.(STORAGE_KEY);
+    if (userChangedMuted) return;
     if (saved === '1' || saved === '0') {
       muted = saved === '1';
       if (muted) stopRoomTone();
@@ -171,6 +173,7 @@ export function play(name, volume) {
 
 /** @param {boolean} next */
 export function setMuted(next) {
+  userChangedMuted = true;
   muted = Boolean(next);
   writeMutedPref(muted);
   if (muted) stopRoomTone();
@@ -197,18 +200,6 @@ export function resumeFromBackground() {
 /** Convenience factory wrapping the singleton player. */
 export function createSound() {
   bindUnlockListeners();
-
-// On native launch, hydrate muted preference from @capacitor/preferences so it stays authoritative
-import('../data/storage.js')
-  .then(async ({ isNative, getStorage }) => {
-    if (!isNative()) return;
-    const saved = await getStorage().settings?.get?.(STORAGE_KEY);
-    if (saved === '1' || saved === '0') {
-      muted = saved === '1';
-      if (muted) stopRoomTone();
-    }
-  })
-  .catch(() => {});
   return {
     play,
     setMuted,

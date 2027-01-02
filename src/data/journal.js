@@ -246,10 +246,35 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
     return Number(currentTodayKey().slice(0, 4));
   }
 
-  /** @param {Entry} entry */
+  /** @param {any} entry */
   function entryYear(entry) {
     if (!entry || typeof entry.dateKey !== 'string') return NaN;
     return Number(entry.dateKey.slice(0, 4));
+  }
+
+  /** @param {any} meta */
+  function cloneMeta(meta) {
+    return {
+      id: meta.id,
+      dateKey: meta.dateKey,
+      createdAt: meta.createdAt,
+      sealedAt: meta.sealedAt ?? null,
+      text: meta.text ?? '',
+      style: meta.style ?? null,
+      rest: meta.rest ? { p: [...meta.rest.p], q: [...meta.rest.q] } : null,
+      photoCount: Number.isInteger(meta.photoCount) ? meta.photoCount : 0,
+    };
+  }
+
+  /** @param {any[]} list */
+  function pickOldestUnsealed(list) {
+    const unsealed = list
+      .filter((e) => e.sealedAt === null)
+      .sort((a, b) => {
+        if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
+        return (a.createdAt ?? 0) - (b.createdAt ?? 0);
+      });
+    return unsealed.length > 0 ? unsealed[0] : null;
   }
 
   /** @returns {Promise<any>} */
@@ -259,7 +284,7 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
       await storage.init();
 
       if (isSeeded) {
-        const existingEntries = await storage.list();
+        const existingEntries = await storage.listEntryMeta();
         const storedSeed = await storage.getMeta('seedCount');
         const storedSig = await storage.getMeta('seedSignature');
         const matches = storedSig
@@ -303,9 +328,14 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
    */
   async function getDraft(dk) {
     await init();
-    const matches = await storage.getByDate(dk);
+    const matches = await storage.getByDateMeta(dk);
     const draft = matches.find((e) => e.sealedAt === null);
-    return draft ? cloneEntry(draft) : createBlankDraft(dk);
+    if (!draft) return createBlankDraft(dk);
+    if (draft.photoCount > 0) {
+      const full = await storage.get(draft.id);
+      if (full) return cloneEntry(full);
+    }
+    return cloneEntry({ ...draft, photos: [] });
   }
 
   /**
@@ -314,31 +344,26 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
    */
   async function getActiveDraft() {
     await init();
-    const all = await storage.list();
-    const unsealed = all
-      .filter((e) => e.sealedAt === null)
-      .sort((a, b) => {
-        if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
-        return (a.createdAt ?? 0) - (b.createdAt ?? 0);
-      });
-    if (unsealed.length > 0) return cloneEntry(unsealed[0]);
-    return getDraft(currentTodayKey());
+    const all = await storage.listEntryMeta();
+    const draft = pickOldestUnsealed(all);
+    if (!draft) return createBlankDraft(currentTodayKey());
+    if (draft.photoCount > 0) {
+      const full = await storage.get(draft.id);
+      if (full) return cloneEntry(full);
+    }
+    return cloneEntry({ ...draft, photos: [] });
   }
 
   /**
    * Whether an unsealed draft currently exists in the DB (e.g. from today or an earlier day).
-   * @returns {Promise<Entry | null>}
+   * Returns metadata only (no photo reads).
+   * @returns {Promise<any | null>}
    */
   async function getStoredDraft() {
     await init();
-    const all = await storage.list();
-    const unsealed = all
-      .filter((e) => e.sealedAt === null)
-      .sort((a, b) => {
-        if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
-        return (a.createdAt ?? 0) - (b.createdAt ?? 0);
-      });
-    return unsealed.length > 0 ? cloneEntry(unsealed[0]) : null;
+    const all = await storage.listEntryMeta();
+    const draft = pickOldestUnsealed(all);
+    return draft ? cloneMeta(draft) : null;
   }
 
   /**
@@ -347,7 +372,7 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
    */
   async function hasSealedToday() {
     await init();
-    const matches = await storage.getByDate(currentTodayKey());
+    const matches = await storage.getByDateMeta(currentTodayKey());
     return matches.some((e) => e.sealedAt !== null);
   }
 
@@ -472,7 +497,7 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
   async function pickRandom(year = null) {
     await init();
     const filterYear = year !== null && year !== undefined ? Number(year) : null;
-    const all = await storage.list();
+    const all = await storage.listEntryMeta();
     const sealed = all.filter((e) => {
       if (e.sealedAt === null) return false;
       if (filterYear !== null && Number.isFinite(filterYear)) {
@@ -489,9 +514,11 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
       if (filtered.length > 0) pool = filtered;
     }
 
-    const chosen = pool[randomIndex(pool.length)];
-    await storage.setMeta('lastPickedId', chosen.id);
-    const result = cloneEntry(chosen);
+    const chosenMeta = pool[randomIndex(pool.length)];
+    const full = await storage.get(chosenMeta.id);
+    if (!full) return null;
+    await storage.setMeta('lastPickedId', full.id);
+    const result = cloneEntry(full);
     bus?.emit?.(EVENTS.NOTE_PICKED, result);
     return result;
   }
@@ -540,7 +567,7 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
    */
   async function getYears() {
     await init();
-    const all = await storage.list();
+    const all = await storage.listEntryMeta();
     const cur = currentYear();
     /** @type {Map<number, number>} */
     const counts = new Map();
@@ -560,6 +587,57 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
         count,
         isCurrent: year === cur,
       }));
+  }
+
+  /**
+   * Return lightweight metadata for all entries (no photo reads).
+   * @returns {Promise<any[]>}
+   */
+  async function listEntryMeta() {
+    await init();
+    const all = await storage.listEntryMeta();
+    return all.map(cloneMeta);
+  }
+
+  /**
+   * Fetch a single full entry (including photos) by id.
+   * @param {string} id
+   * @returns {Promise<Entry | null>}
+   */
+  async function getEntry(id) {
+    if (!id) return null;
+    await init();
+    const row = await storage.get(id);
+    return row ? cloneEntry(row) : null;
+  }
+
+  /**
+   * Return metadata for all sealed entries sorted by sealedAt ascending (no photo reads).
+   * @returns {Promise<any[]>}
+   */
+  async function getSealedEntriesMeta() {
+    await init();
+    const all = await storage.listEntryMeta();
+    return all
+      .filter((e) => e.sealedAt !== null)
+      .sort((a, b) => (a.sealedAt ?? 0) - (b.sealedAt ?? 0))
+      .map(cloneMeta);
+  }
+
+  /**
+   * Return metadata for sealed entries in a given year sorted by sealedAt ascending (no photo reads).
+   * @param {number | string} year
+   * @returns {Promise<any[]>}
+   */
+  async function getSealedEntriesByYearMeta(year) {
+    const targetYear = Number(year);
+    if (!Number.isFinite(targetYear)) return [];
+    await init();
+    const all = await storage.listEntryMeta();
+    return all
+      .filter((e) => e.sealedAt !== null && entryYear(e) === targetYear)
+      .sort((a, b) => (a.sealedAt ?? 0) - (b.sealedAt ?? 0))
+      .map(cloneMeta);
   }
 
   /**
@@ -599,7 +677,7 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
   async function countSealed(year = null) {
     await init();
     const filterYear = year !== null && year !== undefined ? Number(year) : null;
-    const all = await storage.list();
+    const all = await storage.listEntryMeta();
     let count = 0;
     for (const e of all) {
       if (e.sealedAt === null) continue;
@@ -654,7 +732,7 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
     if (!file) throw new Error('No file selected');
     const parsed = await parseAndValidateBackup(file);
     await init();
-    const existing = await storage.list();
+    const existing = await storage.listEntryMeta();
     const existingIds = new Set(existing.map((e) => e.id));
     const duplicateIds = parsed.entries
       .filter((e) => existingIds.has(e.id))
@@ -729,6 +807,10 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
     pickRandom,
     discard,
     forget,
+    listEntryMeta,
+    getEntry,
+    getSealedEntriesMeta,
+    getSealedEntriesByYearMeta,
     getSealedEntries,
     getSealedEntriesByYear,
     countSealed,

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { registerHooks } from 'node:module';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createNativeStorage } from '../src/data/storageNative.js';
 import { parseAndValidateBackup } from '../src/data/backup.js';
 import { launchBrowser } from './browser.js';
@@ -28,29 +31,115 @@ function makeFakeJpeg(seed = 1) {
 function createFakeNativeDeps() {
   const files = new Map();
   const prefs = new Map();
-  const tables = {
+  let tables = {
     schema_migrations: [],
     entries: new Map(),
     images: new Map(),
     meta: new Map(),
   };
-  let failNextWrite = false;
+  let failRunPredicate = null;
   let rowidSeq = 1;
+  let txSnapshot = null;
+
+  const fsStats = { reads: 0, writes: 0, deletes: 0, readPaths: [], writePaths: [], deletePaths: [] };
+  const sqlStats = { queries: [], runs: [] };
+
+  function resetStats() {
+    fsStats.reads = 0;
+    fsStats.writes = 0;
+    fsStats.deletes = 0;
+    fsStats.readPaths.length = 0;
+    fsStats.writePaths.length = 0;
+    fsStats.deletePaths.length = 0;
+    sqlStats.queries.length = 0;
+    sqlStats.runs.length = 0;
+  }
+
+  function snapshotTables() {
+    return {
+      rowidSeq,
+      schema_migrations: tables.schema_migrations.map((r) => ({ ...r })),
+      entries: new Map([...tables.entries.entries()].map(([k, v]) => [k, { ...v }])),
+      images: new Map([...tables.images.entries()].map(([k, v]) => [k, { ...v }])),
+      meta: new Map([...tables.meta.entries()].map(([k, v]) => [k, { ...v }])),
+    };
+  }
+
+  function restoreSnapshot(snap) {
+    rowidSeq = snap.rowidSeq;
+    tables = {
+      schema_migrations: snap.schema_migrations.map((r) => ({ ...r })),
+      entries: new Map([...snap.entries.entries()].map(([k, v]) => [k, { ...v }])),
+      images: new Map([...snap.images.entries()].map(([k, v]) => [k, { ...v }])),
+      meta: new Map([...snap.meta.entries()].map(([k, v]) => [k, { ...v }])),
+    };
+  }
+
+  function assertNoNestedTx(transaction) {
+    if (txSnapshot !== null && transaction !== false) {
+      throw new Error('Nested implicit transaction inside active transaction');
+    }
+  }
+
+  function buildMetaRows(filterDateKey = null) {
+    const counts = new Map();
+    for (const img of tables.images.values()) {
+      counts.set(img.entry_id, (counts.get(img.entry_id) ?? 0) + 1);
+    }
+    return [...tables.entries.values()]
+      .filter((r) => filterDateKey === null || r.date_key === filterDateKey)
+      .sort((a, b) => (Number(a.created_at) || 0) - (Number(b.created_at) || 0))
+      .map((r) => ({
+        id: r.id,
+        date_key: r.date_key,
+        created_at: r.created_at,
+        sealed_at: r.sealed_at,
+        text: r.text,
+        style: r.style,
+        rest_json: r.rest_json,
+        photo_count: counts.get(r.id) ?? 0,
+      }));
+  }
 
   const conn = {
     async open() {},
     async close() {},
-    async execute(sql) {
-      const s = sql.trim().toUpperCase();
-      if (s.startsWith('BEGIN') || s.startsWith('COMMIT') || s.startsWith('ROLLBACK')) return;
-      if (s.startsWith('PRAGMA') || s.startsWith('CREATE ')) return;
+    async isTransactionActive() {
+      return { result: txSnapshot !== null };
     },
-    async run(sql, params = []) {
-      if (failNextWrite) {
-        failNextWrite = false;
+    async beginTransaction() {
+      if (txSnapshot !== null) throw new Error('Already in transaction');
+      txSnapshot = snapshotTables();
+    },
+    async commitTransaction() {
+      if (txSnapshot === null) throw new Error('No active transaction');
+      txSnapshot = null;
+    },
+    async rollbackTransaction() {
+      if (txSnapshot === null) throw new Error('No active transaction');
+      restoreSnapshot(txSnapshot);
+      txSnapshot = null;
+    },
+    async execute(sql, transaction = true) {
+      assertNoNestedTx(transaction);
+      const s = sql.trim().toUpperCase();
+      if (s.startsWith('BEGIN') || s.startsWith('COMMIT') || s.startsWith('ROLLBACK')) {
+        throw new Error(`Unexpected raw transaction SQL in execute(): ${sql}`);
+      }
+      if (s.startsWith('PRAGMA') && transaction !== false) {
+        throw new Error(`PRAGMA must run with transaction=false: ${sql}`);
+      }
+      if (s.startsWith('PRAGMA') || s.startsWith('CREATE ')) return;
+      throw new Error(`Unhandled mock SQL execute: ${sql}`);
+    },
+    async run(sql, params = [], transaction = true) {
+      assertNoNestedTx(transaction);
+      const s = sql.trim();
+      sqlStats.runs.push(s);
+      if (failRunPredicate && failRunPredicate(s, params)) {
+        failRunPredicate = null;
         throw new Error('Simulated SQLite write error');
       }
-      const s = sql.trim();
       if (/^INSERT INTO schema_migrations/i.test(s)) {
         tables.schema_migrations.push({ version: params[0], applied_at: params[1] });
         return;
@@ -74,10 +163,10 @@ function createFakeNativeDeps() {
         return;
       }
       if (/^INSERT (OR REPLACE )?INTO images/i.test(s)) {
-        const [id, entry_id, path, mime, width, height, x, y, scale, rot, z, raw_layout_json] = params;
+        const [id, entry_id, imgPath, mime, width, height, x, y, scale, rot, z, raw_layout_json] = params;
         tables.images.set(id, {
           rowid: rowidSeq++,
-          id, entry_id, path, mime, width, height, x, y, scale, rot, z, raw_layout_json,
+          id, entry_id, path: imgPath, mime, width, height, x, y, scale, rot, z, raw_layout_json,
         });
         return;
       }
@@ -108,21 +197,51 @@ function createFakeNativeDeps() {
     },
     async query(sql, params = []) {
       const s = sql.trim();
+      sqlStats.queries.push(s);
       if (/FROM schema_migrations/i.test(s)) {
         return { values: [...tables.schema_migrations] };
+      }
+      if (/LEFT JOIN images/i.test(s) && /WHERE e\.date_key = \?/i.test(s)) {
+        return { values: buildMetaRows(params[0]) };
+      }
+      if (/LEFT JOIN images/i.test(s)) {
+        return { values: buildMetaRows(null) };
+      }
+      if (/FROM images WHERE entry_id IN \(SELECT id FROM entries WHERE date_key = \?\)/i.test(s)) {
+        const ids = new Set(
+          [...tables.entries.values()].filter((r) => r.date_key === params[0]).map((r) => r.id),
+        );
+        const rows = [...tables.images.values()]
+          .filter((img) => ids.has(img.entry_id))
+          .sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || a.rowid - b.rowid);
+        return { values: rows };
+      }
+      if (/SELECT id FROM entries WHERE id = \?/i.test(s)) {
+        const row = tables.entries.get(params[0]);
+        return { values: row ? [{ id: row.id }] : [] };
       }
       if (/FROM entries WHERE id = \?/i.test(s)) {
         const row = tables.entries.get(params[0]);
         return { values: row ? [row] : [] };
       }
       if (/FROM entries WHERE date_key = \?/i.test(s)) {
-        return { values: [...tables.entries.values()].filter((r) => r.date_key === params[0]) };
+        return {
+          values: [...tables.entries.values()]
+            .filter((r) => r.date_key === params[0])
+            .sort((a, b) => (Number(a.created_at) || 0) - (Number(b.created_at) || 0)),
+        };
       }
       if (/SELECT id FROM entries/i.test(s)) {
         return { values: [...tables.entries.values()].map((r) => ({ id: r.id })) };
       }
       if (/FROM entries/i.test(s)) {
-        return { values: [...tables.entries.values()] };
+        return {
+          values: [...tables.entries.values()]
+            .sort((a, b) => (Number(a.created_at) || 0) - (Number(b.created_at) || 0)),
+        };
+      }
+      if (/SELECT entry_id, path FROM images/i.test(s)) {
+        return { values: [...tables.images.values()].map((img) => ({ entry_id: img.entry_id, path: img.path })) };
       }
       if (/SELECT id, path FROM images WHERE entry_id = \?/i.test(s)) {
         return {
@@ -147,6 +266,11 @@ function createFakeNativeDeps() {
           .sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || a.rowid - b.rowid);
         return { values: rows };
       }
+      if (/FROM images/i.test(s)) {
+        const rows = [...tables.images.values()]
+          .sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || a.rowid - b.rowid);
+        return { values: rows };
+      }
       if (/FROM meta WHERE key = \?/i.test(s)) {
         const row = tables.meta.get(params[0]);
         return { values: row ? [row] : [] };
@@ -155,23 +279,22 @@ function createFakeNativeDeps() {
     },
   };
 
-  const sqlite = {
-    async createConnection() { return conn; },
-    async retrieveConnection() { return conn; },
-    async isConnection() { return { result: false }; },
-    async checkConnectionsConsistency() { return { result: false }; },
-  };
-
   const filesystem = {
-    async writeFile({ path, data }) {
-      files.set(path, data);
+    async writeFile({ path: relPath, data }) {
+      fsStats.writes += 1;
+      fsStats.writePaths.push(relPath);
+      files.set(relPath, data);
     },
-    async readFile({ path }) {
-      if (!files.has(path)) throw new Error(`File not found: ${path}`);
-      return { data: files.get(path) };
+    async readFile({ path: relPath }) {
+      fsStats.reads += 1;
+      fsStats.readPaths.push(relPath);
+      if (!files.has(relPath)) throw new Error(`File not found: ${relPath}`);
+      return { data: files.get(relPath) };
     },
-    async deleteFile({ path }) {
-      files.delete(path);
+    async deleteFile({ path: relPath }) {
+      fsStats.deletes += 1;
+      fsStats.deletePaths.push(relPath);
+      files.delete(relPath);
     },
   };
 
@@ -186,8 +309,13 @@ function createFakeNativeDeps() {
     deps: { sqlite: conn, filesystem, preferences, directory: 'DATA' },
     files,
     prefs,
-    tables,
-    triggerNextWriteError() { failNextWrite = true; },
+    get tables() { return tables; },
+    fsStats,
+    sqlStats,
+    resetStats,
+    snapshotTables,
+    failOnRun(predicate) { failRunPredicate = predicate; },
+    triggerNextWriteError() { failRunPredicate = () => true; },
   };
 }
 
@@ -239,8 +367,10 @@ async function runNativeSuite() {
     ],
   };
 
-  await test('native: save/get/list/getByDate round-trip + relative paths only', async () => {
+  await test('native: save/get/list/getByDate round-trip + relative paths only + zero reads on save', async () => {
+    mock.resetStats();
     await storage.save(entry);
+    assert.equal(mock.fsStats.reads, 0, 'save() must not re-read photos from disk');
     assert.equal(mock.tables.images.size, 2);
     for (const img of mock.tables.images.values()) {
       assert.ok(!img.path.startsWith('/'), `path must not start with /: ${img.path}`);
@@ -308,7 +438,13 @@ async function runNativeSuite() {
     assert.equal(await storage.settings.get('memory-jar:quality'), null);
   });
 
-  await test('native: export() produces v2 .zip and import() skip/replace + room settings round-trip works', async () => {
+  await test('native: export() produces v2 .zip and import() skip/replace + full round-trip preserves photos, layout, rest, settings', async () => {
+    // Re-save full 2-photo entry (incl. rawLayout) after the single-photo removal test
+    await storage.save(entry);
+    const savedBefore = await storage.get('n-entry-1');
+    const savedBytes0 = new Uint8Array(await savedBefore.photos[0].blob.arrayBuffer());
+    const savedBytes1 = new Uint8Array(await savedBefore.photos[1].blob.arrayBuffer());
+
     const zipBytes = await storage.export();
     const parsed = await parseAndValidateBackup(zipBytes);
     assert.equal(parsed.schemaVersion, 2);
@@ -322,15 +458,52 @@ async function runNativeSuite() {
     await storage.settings.set('memory-jar:lampStyle', 'lattice');
     await storage.settings.set('memory-jar:plantStyle', 'pothos');
 
+    mock.resetStats();
     const skipRes = await storage.import(parsed, { duplicateStrategy: 'skip', applySettings: true });
     assert.equal(skipRes.skipped, 1);
     assert.equal(skipRes.added, 0);
+    assert.equal(mock.fsStats.writes, 0, 'skip strategy must not write wasted photo files');
     assert.equal(await storage.settings.get('memory-jar:windowTheme'), 'cherry_blossom');
     assert.equal(await storage.settings.get('memory-jar:lampStyle'), 'flower');
     assert.equal(await storage.settings.get('memory-jar:plantStyle'), 'lavender');
 
     const replaceRes = await storage.import(parsed, { duplicateStrategy: 'replace' });
     assert.equal(replaceRes.replaced, 1);
+
+    // Full clear + import round-trip check
+    await storage.clear();
+    assert.equal(mock.files.size, 0, 'clear() must delete all tracked image files');
+    await storage.settings.set('memory-jar:windowTheme', 'golden_hour');
+    await storage.settings.set('memory-jar:lampStyle', 'lattice');
+    await storage.settings.set('memory-jar:plantStyle', 'pothos');
+
+    const freshRes = await storage.import(parsed, { duplicateStrategy: 'replace', applySettings: true });
+    assert.equal(freshRes.added, 1);
+    const restored = await storage.get('n-entry-1');
+    assert.equal(restored.dateKey, savedBefore.dateKey);
+    assert.equal(restored.createdAt, savedBefore.createdAt);
+    assert.equal(restored.sealedAt, savedBefore.sealedAt);
+    assert.equal(restored.text, savedBefore.text);
+    assert.deepEqual(restored.style, savedBefore.style);
+    assert.deepEqual(restored.rest, savedBefore.rest);
+    assert.equal(restored.photos.length, 2);
+    for (let i = 0; i < 2; i++) {
+      assert.equal(restored.photos[i].id, savedBefore.photos[i].id);
+      assert.equal(restored.photos[i].mime, savedBefore.photos[i].mime);
+      assert.equal(restored.photos[i].width, savedBefore.photos[i].width);
+      assert.equal(restored.photos[i].height, savedBefore.photos[i].height);
+      assert.equal(restored.photos[i].x, savedBefore.photos[i].x);
+      assert.equal(restored.photos[i].y, savedBefore.photos[i].y);
+      assert.equal(restored.photos[i].scale, savedBefore.photos[i].scale);
+      assert.equal(restored.photos[i].rot, savedBefore.photos[i].rot);
+      assert.equal(restored.photos[i].z, savedBefore.photos[i].z);
+      assert.deepEqual(restored.photos[i].rawLayout, savedBefore.photos[i].rawLayout);
+    }
+    assert.deepEqual(new Uint8Array(await restored.photos[0].blob.arrayBuffer()), savedBytes0);
+    assert.deepEqual(new Uint8Array(await restored.photos[1].blob.arrayBuffer()), savedBytes1);
+    assert.equal(await storage.settings.get('memory-jar:windowTheme'), 'cherry_blossom');
+    assert.equal(await storage.settings.get('memory-jar:lampStyle'), 'flower');
+    assert.equal(await storage.settings.get('memory-jar:plantStyle'), 'lavender');
   });
 
   await test('native: delete(entryId) removes rows and deletes remaining image files', async () => {
@@ -340,14 +513,255 @@ async function runNativeSuite() {
     assert.equal(mock.files.size, 0);
   });
 
+  await test('native: listEntryMeta() / getByDateMeta() return metadata with 0 FS reads and list()/getByDate() avoid N+1', async () => {
+    await storage.save({
+      id: 'meta-c',
+      dateKey: '2026-12-20',
+      createdAt: 300,
+      sealedAt: 350,
+      text: 'Third',
+      style: { paper: 'warm' },
+      rest: { p: [0.1, 0.2, 0.3], q: [0, 0, 0, 1] },
+      photos: [
+        { id: 'mc-1', blob: new Blob([makeFakeJpeg(11)], { type: 'image/jpeg' }), mime: 'image/jpeg', width: 100, height: 100, z: 0 },
+        { id: 'mc-2', blob: new Blob([makeFakeJpeg(12)], { type: 'image/jpeg' }), mime: 'image/jpeg', width: 100, height: 100, z: 1 },
+      ],
+    });
+    await storage.save({
+      id: 'meta-a',
+      dateKey: '2026-12-21',
+      createdAt: 100,
+      sealedAt: 150,
+      text: 'First',
+      style: null,
+      rest: { p: [-0.1, 0.4, 0.0], q: [0, 1, 0, 0] },
+      photos: [
+        { id: 'ma-1', blob: new Blob([makeFakeJpeg(13)], { type: 'image/jpeg' }), mime: 'image/jpeg', width: 100, height: 100, z: 0 },
+      ],
+    });
+    await storage.save({
+      id: 'meta-b',
+      dateKey: '2026-12-20',
+      createdAt: 200,
+      sealedAt: null,
+      text: 'Draft second',
+      style: null,
+      rest: null,
+      photos: [],
+    });
+
+    mock.resetStats();
+    const metas = await storage.listEntryMeta();
+    assert.equal(mock.fsStats.reads, 0, 'listEntryMeta() must perform 0 FS reads');
+    assert.equal(mock.sqlStats.queries.length, 1, 'listEntryMeta() must execute 1 SQL query');
+    assert.deepEqual(metas.map((m) => m.id), ['meta-a', 'meta-b', 'meta-c']);
+    for (const m of metas) assert.equal('photos' in m, false, 'EntryMeta must omit photos');
+    assert.deepEqual(metas[0], {
+      id: 'meta-a', dateKey: '2026-12-21', createdAt: 100, sealedAt: 150,
+      text: 'First', style: null, rest: { p: [-0.1, 0.4, 0.0], q: [0, 1, 0, 0] }, photoCount: 1,
+    });
+    assert.deepEqual(metas[1], {
+      id: 'meta-b', dateKey: '2026-12-20', createdAt: 200, sealedAt: null,
+      text: 'Draft second', style: null, rest: null, photoCount: 0,
+    });
+    assert.equal(metas[2].photoCount, 2);
+    assert.deepEqual(metas[2].style, { paper: 'warm' });
+    assert.deepEqual(metas[2].rest, { p: [0.1, 0.2, 0.3], q: [0, 0, 0, 1] });
+
+    mock.resetStats();
+    const dateMetas = await storage.getByDateMeta('2026-12-20');
+    assert.equal(mock.fsStats.reads, 0, 'getByDateMeta() must perform 0 FS reads');
+    assert.equal(mock.sqlStats.queries.length, 1, 'getByDateMeta() must execute 1 SQL query');
+    assert.deepEqual(dateMetas.map((m) => m.id), ['meta-b', 'meta-c']);
+    for (const m of dateMetas) assert.equal('photos' in m, false);
+
+    mock.resetStats();
+    const fullList = await storage.list();
+    assert.equal(fullList.length, 3);
+    assert.equal(mock.sqlStats.queries.filter((q) => /FROM images/i.test(q)).length, 1, 'list() must avoid N+1 image queries');
+    assert.equal(mock.fsStats.reads, 3);
+
+    mock.resetStats();
+    const fullByDate = await storage.getByDate('2026-12-20');
+    assert.equal(fullByDate.length, 2);
+    assert.equal(mock.sqlStats.queries.filter((q) => /FROM images/i.test(q)).length, 1, 'getByDate() must avoid N+1 image queries');
+    assert.equal(mock.fsStats.reads, 2);
+
+    await storage.clear();
+  });
+
+  await test('native: journal metadata calls do 0 FS reads and pickRandom() reads only chosen photo', async () => {
+    const jMock = createFakeNativeDeps();
+    const jStorage = createNativeStorage({ ...jMock.deps, dbName: 'memory-jar-journal-test' });
+    const storageUrl = pathToFileURL(path.resolve('src/data/storage.js')).href;
+    globalThis.__mjTestNativeStorage = jStorage;
+    registerHooks({
+      load(url, context, nextLoad) {
+        if (url === storageUrl) {
+          return {
+            format: 'module',
+            shortCircuit: true,
+            source: 'export const isNative = () => true; export const getStorage = () => globalThis.__mjTestNativeStorage;',
+          };
+        }
+        return nextLoad(url, context);
+      },
+    });
+
+    try {
+      const { createJournal } = await import('../src/data/journal.js');
+      const j = createJournal({ dateKey: '2026-12-25' });
+      await j.init();
+
+      const seedEntries = [
+        { id: 'jn-2024-a', dateKey: '2024-03-10', createdAt: 100, sealedAt: 110, text: '2024 A', rest: { p: [0, 0, 0], q: [0, 0, 0, 1] }, photos: [{ id: 'jp-1', blob: new Blob([makeFakeJpeg(1)], { type: 'image/jpeg' }), mime: 'image/jpeg', width: 10, height: 10 }] },
+        { id: 'jn-2024-b', dateKey: '2024-08-22', createdAt: 200, sealedAt: 210, text: '2024 B', rest: { p: [0, 0, 0], q: [0, 0, 0, 1] }, photos: [{ id: 'jp-2', blob: new Blob([makeFakeJpeg(2)], { type: 'image/jpeg' }), mime: 'image/jpeg', width: 10, height: 10 }] },
+        { id: 'jn-2026-a', dateKey: '2026-01-05', createdAt: 300, sealedAt: 310, text: '2026 A', rest: { p: [0, 0, 0], q: [0, 0, 0, 1] }, photos: [{ id: 'jp-3', blob: new Blob([makeFakeJpeg(3)], { type: 'image/jpeg' }), mime: 'image/jpeg', width: 10, height: 10 }] },
+        { id: 'jn-2026-today', dateKey: '2026-12-25', createdAt: 400, sealedAt: 410, text: 'Today sealed', rest: { p: [0, 0, 0], q: [0, 0, 0, 1] }, photos: [{ id: 'jp-4', blob: new Blob([makeFakeJpeg(4)], { type: 'image/jpeg' }), mime: 'image/jpeg', width: 10, height: 10 }] },
+      ];
+      for (const e of seedEntries) await jStorage.save(e);
+
+      const zipBytes = await jStorage.export();
+      jMock.resetStats();
+
+      const years = await j.getYears();
+      assert.equal(years.length, 2);
+      assert.equal(await j.countSealed(), 4);
+      assert.equal(await j.countSealed(2024), 2);
+      assert.equal(await j.getStoredDraft(), null);
+      assert.equal(await j.hasSealedToday(), true);
+      const activeNoDraft = await j.getActiveDraft();
+      assert.equal(activeNoDraft.sealedAt, null);
+      assert.equal((await j.getSealedEntriesMeta()).length, 4);
+      assert.equal((await j.getSealedEntriesByYearMeta(2024)).length, 2);
+      await j.inspectBackupFile(new File([zipBytes], 'b.zip', { type: 'application/zip' }));
+      assert.equal(jMock.fsStats.reads, 0, 'metadata/count/years/draft/inspect calls must perform 0 FS reads');
+
+      jMock.resetStats();
+      const picked = await j.pickRandom(2024);
+      assert.ok(picked && picked.dateKey.startsWith('2024-'));
+      assert.equal(picked.photos.length, 1);
+      const chosenPaths = [...jMock.tables.images.values()]
+        .filter((img) => img.entry_id === picked.id)
+        .map((img) => img.path);
+      assert.deepEqual(jMock.fsStats.readPaths, chosenPaths, 'pickRandom() must read only the chosen entry photo');
+    } finally {
+      delete globalThis.__mjTestNativeStorage;
+    }
+  });
+
+  await test('native: save() rolls back cleanly on image-row SQL failure (new entry & photo replacement)', async () => {
+    await storage.clear();
+
+    // Case A: new entry fails on INSERT INTO images
+    mock.failOnRun((sql) => /^INSERT\s+INTO\s+images/i.test(sql));
+    await assert.rejects(
+      () => storage.save({
+        id: 'rb-new',
+        dateKey: '2026-12-25',
+        createdAt: 1000,
+        sealedAt: 1010,
+        text: 'Should roll back',
+        photos: [{ id: 'rb-p1', blob: new Blob([makeFakeJpeg(55)], { type: 'image/jpeg' }), mime: 'image/jpeg', width: 10, height: 10 }],
+      }),
+      /Simulated SQLite write error/,
+    );
+    assert.equal(mock.tables.entries.has('rb-new'), false, 'failed new entry must not remain in DB');
+    assert.equal(mock.tables.images.size, 0, 'failed new entry must not leave image rows');
+    assert.equal(mock.files.size, 0, 'new temp file must be cleaned up on rollback');
+
+    // Case B: replacing existing entry reusing same photo ID fails on INSERT INTO images
+    const existing = {
+      id: 'rb-existing',
+      dateKey: '2026-12-25',
+      createdAt: 2000,
+      sealedAt: 2010,
+      text: 'Original text',
+      photos: [{ id: 'same-photo-id', blob: new Blob([makeFakeJpeg(10)], { type: 'image/jpeg' }), mime: 'image/jpeg', width: 10, height: 10 }],
+    };
+    await storage.save(existing);
+    const oldImgRow = [...mock.tables.images.values()][0];
+    const oldBytes = mock.files.get(oldImgRow.path);
+    const filesBefore = mock.files.size;
+
+    mock.failOnRun((sql) => /^INSERT\s+INTO\s+images/i.test(sql));
+    await assert.rejects(
+      () => storage.save({
+        ...existing,
+        text: 'Modified text',
+        photos: [{ id: 'same-photo-id', blob: new Blob([makeFakeJpeg(99)], { type: 'image/jpeg' }), mime: 'image/jpeg', width: 10, height: 10 }],
+      }),
+      /Simulated SQLite write error/,
+    );
+    assert.equal(mock.tables.entries.get('rb-existing').text, 'Original text', 'existing entry row must roll back');
+    assert.equal(mock.tables.images.get('same-photo-id').path, oldImgRow.path, 'existing image row must roll back');
+    assert.equal(mock.files.get(oldImgRow.path), oldBytes, 'old image file must remain untouched with original bytes');
+    assert.equal(mock.files.size, filesBefore, 'new temp file must be cleaned up on rollback');
+
+    await storage.clear();
+  });
+
+  await test('native: import() rolls back cleanly across multiple entries on 2nd-entry SQL failure', async () => {
+    await storage.clear();
+    await storage.save({
+      id: 'imp-1',
+      dateKey: '2026-12-20',
+      createdAt: 100,
+      sealedAt: 110,
+      text: 'Original imp-1',
+      photos: [{ id: 'imp-p1', blob: new Blob([makeFakeJpeg(20)], { type: 'image/jpeg' }), mime: 'image/jpeg', width: 10, height: 10 }],
+    });
+    const oldImgRow = [...mock.tables.images.values()][0];
+    const oldBytes = mock.files.get(oldImgRow.path);
+    const filesBefore = mock.files.size;
+
+    const parsed = {
+      schemaVersion: 2,
+      settings: {},
+      warnings: [],
+      entries: [
+        {
+          id: 'imp-1',
+          dateKey: '2026-12-20',
+          createdAt: 100,
+          sealedAt: 110,
+          text: 'Replaced imp-1',
+          photos: [{ id: 'imp-p1', blob: new Blob([makeFakeJpeg(30)], { type: 'image/jpeg' }), mime: 'image/jpeg', width: 10, height: 10 }],
+        },
+        {
+          id: 'imp-2',
+          dateKey: '2026-12-21',
+          createdAt: 200,
+          sealedAt: 210,
+          text: 'New imp-2',
+          photos: [{ id: 'imp-p2', blob: new Blob([makeFakeJpeg(40)], { type: 'image/jpeg' }), mime: 'image/jpeg', width: 10, height: 10 }],
+        },
+      ],
+    };
+
+    mock.failOnRun((sql, params) => /^INSERT\s+INTO\s+images/i.test(sql) && params[1] === 'imp-2');
+    await assert.rejects(
+      () => storage.import(parsed, { duplicateStrategy: 'replace' }),
+      /Simulated SQLite write error/,
+    );
+
+    assert.equal(mock.tables.entries.size, 1, 'no partial commit: imp-2 must not exist');
+    assert.equal(mock.tables.entries.get('imp-1').text, 'Original imp-1', 'no partial commit: imp-1 must remain original');
+    assert.equal(mock.tables.images.size, 1);
+    assert.equal(mock.tables.images.get('imp-p1').path, oldImgRow.path);
+    assert.equal(mock.files.get(oldImgRow.path), oldBytes, 'old photo file must remain intact');
+    assert.equal(mock.files.size, filesBefore, 'all newly written temp files must be cleaned up');
+
+    await storage.clear();
+  });
+
   await test('native: write failure rejects and clear() wipes DB and files', async () => {
     await storage.save(entry);
-    const filesBeforeFail = mock.files.size;
     mock.triggerNextWriteError();
     await assert.rejects(() => storage.save({ ...entry, id: 'fail-entry' }), /Simulated SQLite write error/);
     await storage.clear();
     assert.equal((await storage.list()).length, 0);
-    assert.ok(mock.files.size <= filesBeforeFail, 'clear() must delete all tracked image files');
+    assert.equal(mock.files.size, 0, 'clear() must delete all tracked image files');
   });
 }
 
@@ -400,7 +814,7 @@ async function runWebSuite() {
         rest: { p: [0.01, 0.02, 0.03], q: [0, 0, 0, 1] },
         photos: [
           { id: 'wp-1', blob: new Blob([fakeJpg(1)], { type: 'image/jpeg' }), mime: 'image/jpeg', width: 400, height: 300, x: 0.3, y: 0.4, scale: 0.35, rot: -5, z: 0 },
-          { id: 'wp-2', blob: new Blob([fakeJpg(2)], { type: 'image/jpeg' }), mime: 'image/jpeg', width: 300, height: 400, x: 0.6, y: 0.5, scale: 0.32, rot: 7, z: 1 },
+          { id: 'wp-2', blob: new Blob([fakeJpg(2)], { type: 'image/jpeg' }), mime: 'image/jpeg', width: 300, height: 400, x: 0.6, y: 0.5, scale: 0.32, rot: 7, z: 1, rawLayout: { x: 400, y: 500 } },
         ],
       };
 
@@ -408,6 +822,21 @@ async function runWebSuite() {
       const got = await s.get('w-entry-1');
       const listCount = (await s.list()).length;
       const byDateCount = (await s.getByDate('2026-12-25')).length;
+
+      // Metadata-only parity check
+      await s.save({
+        id: 'w-entry-0',
+        dateKey: '2026-12-24',
+        createdAt: 1766500000000,
+        sealedAt: null,
+        text: 'Earlier draft',
+        style: null,
+        rest: null,
+        photos: [],
+      });
+      const allMeta = await s.listEntryMeta();
+      const dateMeta = await s.getByDateMeta('2026-12-25');
+      await s.delete('w-entry-0');
 
       await s.setMeta('lastPickedId', 'w-entry-1');
       const metaVal = await s.getMeta('lastPickedId');
@@ -435,6 +864,27 @@ async function runWebSuite() {
       const skipRes = await s.import(parsed, { duplicateStrategy: 'skip', applySettings: true });
       const replaceRes = await s.import(parsed, { duplicateStrategy: 'replace', applySettings: true });
       const restoredWebSettings = await s.settings.getAll();
+
+      // Clear + import full round-trip fidelity check
+      await s.clear();
+      await s.settings.set('memory-jar:windowTheme', 'golden_hour');
+      await s.settings.set('memory-jar:lampStyle', 'lattice');
+      await s.settings.set('memory-jar:plantStyle', 'pothos');
+      await s.import(parsed, { duplicateStrategy: 'replace', applySettings: true });
+      const rt = await s.get('w-entry-1');
+      const rtSettings = await s.settings.getAll();
+      const rtPhotoBytes = [
+        Array.from(new Uint8Array(await rt.photos[0].blob.arrayBuffer())),
+        Array.from(new Uint8Array(await rt.photos[1].blob.arrayBuffer())),
+      ];
+      const rtPhotos = rt.photos.map((p) => {
+        const out = {
+          id: p.id, mime: p.mime, width: p.width, height: p.height,
+          x: p.x, y: p.y, scale: p.scale, rot: p.rot, z: p.z,
+        };
+        if (p.rawLayout !== undefined) out.rawLayout = p.rawLayout;
+        return out;
+      });
 
       await s.delete('w-entry-1');
       const afterDelete = await s.get('w-entry-1');
@@ -480,6 +930,10 @@ async function runWebSuite() {
         gotZ: got?.photos?.map((p) => p.z),
         listCount,
         byDateCount,
+        allMeta,
+        allMetaHasPhotosKey: allMeta.some((m) => 'photos' in m),
+        dateMeta,
+        dateMetaHasPhotosKey: dateMeta.some((m) => 'photos' in m),
         metaVal,
         muted,
         quality,
@@ -490,6 +944,18 @@ async function runWebSuite() {
         schemaVersion: parsed.schemaVersion,
         skipRes,
         replaceRes,
+        rtMeta: {
+          id: rt?.id,
+          dateKey: rt?.dateKey,
+          createdAt: rt?.createdAt,
+          sealedAt: rt?.sealedAt,
+          text: rt?.text,
+          style: rt?.style,
+          rest: rt?.rest,
+        },
+        rtPhotos,
+        rtPhotoBytes,
+        rtSettings,
         afterDelete,
         afterClear,
         curYear,
@@ -506,13 +972,27 @@ async function runWebSuite() {
       };
     });
 
-    await test('web: save/get/list/getByDate round-trip + meta + settings + room presets + export/import + delete/clear', () => {
+    await test('web: save/get/list/getByDate + metadata parity + settings + full export/import round-trip + delete/clear', () => {
       assert.equal(res.gotId, 'w-entry-1');
       assert.equal(res.gotText, 'Web contract note');
       assert.equal(res.gotPhotosLen, 2);
       assert.deepEqual(res.gotZ, [0, 1]);
       assert.equal(res.listCount, 1);
       assert.equal(res.byDateCount, 1);
+      assert.equal(res.allMetaHasPhotosKey, false);
+      assert.equal(res.dateMetaHasPhotosKey, false);
+      assert.deepEqual(res.allMeta.map((m) => m.id), ['w-entry-0', 'w-entry-1']);
+      assert.deepEqual(res.allMeta.map((m) => m.photoCount), [0, 2]);
+      assert.deepEqual(res.dateMeta, [{
+        id: 'w-entry-1',
+        dateKey: '2026-12-25',
+        createdAt: 1766600000000,
+        sealedAt: 1766600500000,
+        text: 'Web contract note',
+        style: { paper: 'warm' },
+        rest: { p: [0.01, 0.02, 0.03], q: [0, 0, 0, 1] },
+        photoCount: 2,
+      }]);
       assert.equal(res.metaVal, 'w-entry-1');
       assert.equal(res.muted, '1');
       assert.equal(res.quality, 'low');
@@ -529,6 +1009,26 @@ async function runWebSuite() {
       assert.equal(res.schemaVersion, 2);
       assert.equal(res.skipRes.skipped, 1);
       assert.equal(res.replaceRes.replaced, 1);
+      assert.deepEqual(res.rtMeta, {
+        id: 'w-entry-1',
+        dateKey: '2026-12-25',
+        createdAt: 1766600000000,
+        sealedAt: 1766600500000,
+        text: 'Web contract note',
+        style: { paper: 'warm' },
+        rest: { p: [0.01, 0.02, 0.03], q: [0, 0, 0, 1] },
+      });
+      assert.deepEqual(res.rtPhotos, [
+        { id: 'wp-1', mime: 'image/jpeg', width: 400, height: 300, x: 0.3, y: 0.4, scale: 0.35, rot: -5, z: 0 },
+        { id: 'wp-2', mime: 'image/jpeg', width: 300, height: 400, x: 0.6, y: 0.5, scale: 0.32, rot: 7, z: 1, rawLayout: { x: 400, y: 500 } },
+      ]);
+      assert.deepEqual(res.rtPhotoBytes, [
+        [0xff, 0xd8, 0xff, 0xe0, 1, 0xff, 0xd9],
+        [0xff, 0xd8, 0xff, 0xe0, 2, 0xff, 0xd9],
+      ]);
+      assert.equal(res.rtSettings.windowTheme, 'snowy_dusk');
+      assert.equal(res.rtSettings.lampStyle, 'cloche');
+      assert.equal(res.rtSettings.plantStyle, 'sakura');
       assert.equal(res.afterDelete, null);
       assert.equal(res.afterClear, 0);
     });

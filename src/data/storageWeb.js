@@ -107,10 +107,29 @@ export function createWebStorage({ dbName = DB_NAME } = {}) {
     },
   };
 
+  function toEntryMeta(entry) {
+    return {
+      id: entry.id,
+      dateKey: entry.dateKey,
+      createdAt: Number(entry.createdAt) || 0,
+      sealedAt: entry.sealedAt === null || entry.sealedAt === undefined ? null : Number(entry.sealedAt),
+      text: entry.text ?? '',
+      style: entry.style ?? null,
+      rest: entry.rest ? { p: [...entry.rest.p], q: [...entry.rest.q] } : null,
+      photoCount: Array.isArray(entry.photos) ? entry.photos.length : 0,
+    };
+  }
+
   async function list() {
     const db = await ensureDb();
     const all = await getAllEntries(db);
     return all.map(cloneEntry);
+  }
+
+  async function listEntryMeta() {
+    const db = await ensureDb();
+    const all = await getAllEntries(db);
+    return all.map(toEntryMeta).sort((a, b) => a.createdAt - b.createdAt);
   }
 
   async function get(id) {
@@ -126,6 +145,12 @@ export function createWebStorage({ dbName = DB_NAME } = {}) {
     return rows.map(cloneEntry);
   }
 
+  async function getByDateMeta(dateKey) {
+    const db = await ensureDb();
+    const rows = await getEntriesByDate(db, dateKey);
+    return rows.map(toEntryMeta).sort((a, b) => a.createdAt - b.createdAt);
+  }
+
   async function save(entry) {
     if (!entry || !entry.id) throw new Error('Invalid entry');
     const db = await ensureDb();
@@ -137,8 +162,8 @@ export function createWebStorage({ dbName = DB_NAME } = {}) {
   async function remove(id) {
     if (!id) return false;
     const db = await ensureDb();
-    const existing = await getEntry(db, id);
-    if (!existing) return false;
+    const existingKey = await db.getKey('entries', id);
+    if (existingKey === undefined) return false;
     await deleteEntry(db, id);
     return true;
   }
@@ -177,8 +202,8 @@ export function createWebStorage({ dbName = DB_NAME } = {}) {
     let skipped = 0;
 
     for (const entry of parsed.entries) {
-      const existing = await store.get(entry.id);
-      if (existing) {
+      const existingKey = await store.getKey(entry.id);
+      if (existingKey !== undefined) {
         if (duplicateStrategy === 'skip') {
           skipped += 1;
           continue;
@@ -218,8 +243,10 @@ export function createWebStorage({ dbName = DB_NAME } = {}) {
     driver: 'web',
     init,
     list,
+    listEntryMeta,
     get,
     getByDate,
+    getByDateMeta,
     save,
     delete: remove,
     getMeta,

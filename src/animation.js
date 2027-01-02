@@ -309,9 +309,16 @@ export function createAnimationSystem(ctx) {
     const showPaper = isDemoMode || !hasSealedToday || Boolean(activeDraft);
     environment.setSparePaperVisible?.(showPaper);
     if (showPaper) {
-      const entry = isDemoMode
-        ? { id: 'demo-today', dateKey: journal.todayKey(), createdAt: Date.now(), sealedAt: null, text: '', photos: [], rest: null }
-        : (activeDraft ?? await journal.getDraft(journal.todayKey()));
+      let entry;
+      if (isDemoMode) {
+        entry = { id: 'demo-today', dateKey: journal.todayKey(), createdAt: Date.now(), sealedAt: null, text: '', photos: [], rest: null };
+      } else if (!activeDraft) {
+        entry = { id: `blank-${journal.todayKey()}`, dateKey: journal.todayKey(), createdAt: Date.now(), sealedAt: null, text: '', photos: [], rest: null };
+      } else if (activeDraft.photoCount > 0) {
+        entry = (await journal.getEntry(activeDraft.id)) ?? { ...activeDraft, photos: [] };
+      } else {
+        entry = { ...activeDraft, photos: [] };
+      }
       await ensureIdleSheet(entry);
     } else if (idleSheet) {
       idleSheet.mesh.visible = false;
@@ -389,11 +396,12 @@ export function createAnimationSystem(ctx) {
     }
   }
 
-  function computeDemoYears() {
+  function computeYearsFromList(list) {
     /** @type {Map<number, number>} */
     const counts = new Map();
     counts.set(currentYear, 0);
-    for (const e of demoEntries) {
+    for (const e of list) {
+      if (e?.sealedAt === null || e?.sealedAt === undefined) continue;
       const yr = Number(String(e?.dateKey || '').slice(0, 4));
       if (Number.isFinite(yr)) counts.set(yr, (counts.get(yr) ?? 0) + 1);
     }
@@ -402,33 +410,14 @@ export function createAnimationSystem(ctx) {
       .map(([year, count]) => ({ year, count, isCurrent: year === currentYear }));
   }
 
-  async function getEntriesForYear(year) {
-    if (isDemoMode) {
-      return demoEntries.filter((e) => Number(String(e?.dateKey || '').slice(0, 4)) === year);
-    }
-    if (typeof journal.getSealedEntriesByYear === 'function') {
-      return journal.getSealedEntriesByYear(year);
-    }
-    const all = await journal.getSealedEntries();
-    return all.filter((e) => Number(String(e?.dateKey || '').slice(0, 4)) === year);
+  function filterSealedByYear(list, year) {
+    return list
+      .filter((e) => e?.sealedAt !== null && e?.sealedAt !== undefined && Number(String(e?.dateKey || '').slice(0, 4)) === year)
+      .sort((a, b) => (a.sealedAt ?? 0) - (b.sealedAt ?? 0));
   }
 
-  async function syncYearData() {
-    if (isDemoMode) {
-      yearsList = computeDemoYears();
-    } else if (typeof journal.getYears === 'function') {
-      yearsList = await journal.getYears();
-    } else {
-      const all = await journal.getSealedEntries();
-      const counts = new Map([[currentYear, 0]]);
-      for (const e of all) {
-        const yr = Number(String(e?.dateKey || '').slice(0, 4));
-        if (Number.isFinite(yr)) counts.set(yr, (counts.get(yr) ?? 0) + 1);
-      }
-      yearsList = Array.from(counts.entries())
-        .sort((a, b) => a[0] - b[0])
-        .map(([year, count]) => ({ year, count, isCurrent: year === currentYear }));
-    }
+  function applyYearsList(nextYears) {
+    yearsList = nextYears;
     if (!yearsList.some((y) => y.year === currentYear)) {
       yearsList.push({ year: currentYear, count: 0, isCurrent: true });
       yearsList.sort((a, b) => a.year - b.year);
@@ -441,6 +430,50 @@ export function createAnimationSystem(ctx) {
     jar.setYear(activeYear);
     // Shelf never duplicates whichever jar is currently on the desk, and always holds next year's jar!
     environment.cupboard?.setYears?.(getShelfYearsList(), activeYear);
+  }
+
+  function applyMetaSnapshot(allMeta) {
+    const today = journal.todayKey();
+    hasSealedToday = allMeta.some((e) => e.sealedAt !== null && e.dateKey === today);
+    const unsealed = allMeta
+      .filter((e) => e.sealedAt === null)
+      .sort((a, b) => {
+        if (a.dateKey !== b.dateKey) return a.dateKey.localeCompare(b.dateKey);
+        return (a.createdAt ?? 0) - (b.createdAt ?? 0);
+      });
+    activeDraft = unsealed.length > 0 ? unsealed[0] : null;
+    applyYearsList(computeYearsFromList(allMeta));
+  }
+
+  async function getEntriesForYear(year, preloadedMeta = null) {
+    if (isDemoMode) {
+      return filterSealedByYear(demoEntries, year);
+    }
+    if (Array.isArray(preloadedMeta)) {
+      return filterSealedByYear(preloadedMeta, year);
+    }
+    if (typeof journal.getSealedEntriesByYearMeta === 'function') {
+      return journal.getSealedEntriesByYearMeta(year);
+    }
+    const all = await journal.getSealedEntries();
+    return filterSealedByYear(all, year);
+  }
+
+  async function syncYearData(preloadedMeta = null) {
+    if (isDemoMode) {
+      applyYearsList(computeYearsFromList(demoEntries));
+      return;
+    }
+    if (Array.isArray(preloadedMeta)) {
+      applyYearsList(computeYearsFromList(preloadedMeta));
+      return;
+    }
+    if (typeof journal.getYears === 'function') {
+      applyYearsList(await journal.getYears());
+      return;
+    }
+    const all = await journal.getSealedEntries();
+    applyYearsList(computeYearsFromList(all));
   }
 
   function getShelfYearsList() {
@@ -460,12 +493,12 @@ export function createAnimationSystem(ctx) {
     if (isDemoMode) {
       hasSealedToday = false;
       activeDraft = null;
-      await syncYearData();
-      return;
+      applyYearsList(computeYearsFromList(demoEntries));
+      return demoEntries;
     }
-    hasSealedToday = await journal.hasSealedToday();
-    activeDraft = await journal.getStoredDraft();
-    await syncYearData();
+    const allMeta = await journal.listEntryMeta();
+    applyMetaSnapshot(allMeta);
+    return allMeta;
   }
 
   async function switchActiveYear(year, { restoreNotes = true } = {}) {
@@ -679,7 +712,7 @@ export function createAnimationSystem(ctx) {
         return;
       }
       if (customize.isOpen()) customize.close();
-      const entries = isDemoMode ? demoEntries : await journal.getSealedEntries();
+      const entries = isDemoMode ? demoEntries : await journal.getSealedEntriesMeta();
       calendar.open(entries, { initialYear: activeYear });
     },
     onCupboard: () => {
@@ -772,15 +805,15 @@ export function createAnimationSystem(ctx) {
           }
 
           const res = await journal.commitImportedBackup(parsed, { duplicateStrategy });
-          await refreshMeta();
-          const yearEntries = await getEntriesForYear(activeYear);
+          const allMeta = await refreshMeta();
+          const yearEntries = await getEntriesForYear(activeYear, allMeta);
           notes.restore(yearEntries);
           syncHud();
           hud.toast(`Added ${res?.added ?? 0}, replaced ${res?.replaced ?? 0}, skipped ${res?.skipped ?? 0}`);
         } else {
           const res = await journal.importBackupFile(file);
-          await refreshMeta();
-          const yearEntries = await getEntriesForYear(activeYear);
+          const allMeta = await refreshMeta();
+          const yearEntries = await getEntriesForYear(activeYear, allMeta);
           notes.restore(yearEntries);
           syncHud();
           hud.toast(`Restored ${res?.importedCount ?? yearEntries.length} notes`);
@@ -1317,7 +1350,20 @@ export function createAnimationSystem(ctx) {
 
   async function handlePickEntry(picked) {
     if (inSequence || !sm.is(STATES.IDLE) || !picked) return;
-    const entryYear = Number(String(picked.dateKey || '').slice(0, 4));
+    let entry = picked;
+    if (!isDemoMode && !Array.isArray(entry.photos)) {
+      inSequence = true;
+      try {
+        entry = await journal.getEntry(entry.id);
+      } finally {
+        inSequence = false;
+      }
+      if (!entry) {
+        hud.toast('Could not open that note');
+        return;
+      }
+    }
+    const entryYear = Number(String(entry.dateKey || '').slice(0, 4));
     if (cupboardViewOpen) {
       await closeCupboard();
     }
@@ -1329,22 +1375,22 @@ export function createAnimationSystem(ctx) {
     try {
       sm.set(STATES.PICKING);
       inPaperView = true;
-      currentEntry = picked;
-      bus.emit(EVENTS.NOTE_PICKED, picked);
+      currentEntry = entry;
+      bus.emit(EVENTS.NOTE_PICKED, entry);
       syncHud();
 
       if (prefersReducedMotion()) {
-        reader.open(picked);
+        reader.open(entry);
         reader.setOpacity(1);
         sm.set(STATES.READING);
         syncHud();
         return;
       }
 
-      await liftEntryFromJar(picked);
+      await liftEntryFromJar(entry);
 
       // Seamless crossfade to crisp selectable HTML reader
-      reader.open(picked);
+      reader.open(entry);
       reader.setOpacity(0);
       const fade = { v: 0 };
       await awaitAnim(gsap.to(fade, { v: 1, duration: 0.26, onUpdate: () => reader.setOpacity(fade.v) }));
@@ -1858,16 +1904,16 @@ export function createAnimationSystem(ctx) {
 
       if (isDemoMode) {
         demoEntries = notes.buildDemoEntries(flags.demo);
-        await syncYearData();
-        const yearEntries = await getEntriesForYear(activeYear);
-        notes.restore(yearEntries);
+        hasSealedToday = false;
+        activeDraft = null;
+        applyYearsList(computeYearsFromList(demoEntries));
+        notes.restore(filterSealedByYear(demoEntries, activeYear));
       } else {
-        await syncYearData();
-        const yearEntries = await getEntriesForYear(activeYear);
-        notes.restore(yearEntries);
+        const allMeta = await journal.listEntryMeta();
+        applyMetaSnapshot(allMeta);
+        notes.restore(filterSealedByYear(allMeta, activeYear));
       }
 
-      await refreshMeta();
       await syncIdleSheetVisibility();
       sm.set(STATES.IDLE);
       syncHud();

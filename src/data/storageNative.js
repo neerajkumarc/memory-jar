@@ -137,6 +137,38 @@ export function createNativeStorage(opts = {}) {
   let dataDir = opts.directory ?? 'DATA';
   /** @type {Promise<void> | null} */
   let initPromise = null;
+  let fileSeq = 0;
+
+  function makePhotoPath(entryId, photoId, ext) {
+    fileSeq += 1;
+    const rand = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 8);
+    const token = `${Date.now().toString(36)}${fileSeq.toString(36)}${rand}`;
+    const relPath = `images/${safePathSegment(entryId, 'item')}-${safePathSegment(photoId, 'item')}-${token}.${ext}`;
+    assertRelativePath(relPath);
+    return relPath;
+  }
+
+  async function withTransaction(fn) {
+    await sqliteConn.beginTransaction();
+    let inTx = true;
+    try {
+      const result = await fn();
+      await sqliteConn.commitTransaction();
+      inTx = false;
+      return result;
+    } catch (err) {
+      if (inTx) {
+        try {
+          await sqliteConn.rollbackTransaction();
+        } catch {
+          // Preserve the original error if rollback also fails.
+        }
+      }
+      throw err;
+    }
+  }
 
   async function ensurePlugins() {
     if (!fsPlugin) {
@@ -167,7 +199,7 @@ export function createNativeStorage(opts = {}) {
         await sqliteConn.open();
       }
 
-      await sqliteConn.execute(`PRAGMA foreign_keys = ON;`);
+      await sqliteConn.execute(`PRAGMA foreign_keys = ON;`, false);
       await sqliteConn.execute(
         `CREATE TABLE IF NOT EXISTS schema_migrations (
           version INTEGER PRIMARY KEY,
@@ -180,15 +212,21 @@ export function createNativeStorage(opts = {}) {
 
       for (const migration of MIGRATIONS) {
         if (applied.has(migration.version)) continue;
-        for (const stmt of migration.statements) {
-          await sqliteConn.execute(stmt);
-        }
-        await sqliteConn.run(
-          `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?);`,
-          [migration.version, Date.now()],
-        );
+        await withTransaction(async () => {
+          for (const stmt of migration.statements) {
+            await sqliteConn.execute(stmt, false);
+          }
+          await sqliteConn.run(
+            `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?);`,
+            [migration.version, Date.now()],
+            false,
+          );
+        });
       }
-    })();
+    })().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
     return initPromise;
   }
 
@@ -213,14 +251,35 @@ export function createNativeStorage(opts = {}) {
     return new Blob([bytes], { type: mime || 'image/jpeg' });
   }
 
-  async function rowToEntry(row) {
-    const imgRes = await sqliteConn.query(
-      `SELECT id, path, mime, width, height, x, y, scale, rot, z, raw_layout_json
-       FROM images WHERE entry_id = ? ORDER BY z ASC, rowid ASC;`,
-      [row.id],
-    );
+  function rowToEntryMeta(row) {
+    return {
+      id: row.id,
+      dateKey: row.date_key,
+      createdAt: Number(row.created_at) || 0,
+      sealedAt: row.sealed_at === null || row.sealed_at === undefined ? null : Number(row.sealed_at),
+      text: row.text ?? '',
+      style: parseJsonOrNull(row.style),
+      rest: parseJsonOrNull(row.rest_json),
+      photoCount: Number(row.photo_count) || 0,
+    };
+  }
+
+  function groupImagesByEntry(imgRows) {
+    const byEntry = new Map();
+    for (const img of imgRows ?? []) {
+      let bucket = byEntry.get(img.entry_id);
+      if (!bucket) {
+        bucket = [];
+        byEntry.set(img.entry_id, bucket);
+      }
+      bucket.push(img);
+    }
+    return byEntry;
+  }
+
+  async function hydrateEntry(row, imgRows) {
     const photos = [];
-    for (const img of imgRes?.values ?? []) {
+    for (const img of imgRows ?? []) {
       const mime = img.mime || 'image/jpeg';
       const blob = await readPhotoBlob(img.path, mime);
       /** @type {any} */
@@ -251,6 +310,143 @@ export function createNativeStorage(opts = {}) {
       photos,
       rest: parseJsonOrNull(row.rest_json),
     };
+  }
+
+  async function prepareEntryWrite(entry, writtenNewPaths) {
+    if (!entry || !entry.id) throw new Error('Invalid entry');
+
+    const photos = Array.isArray(entry.photos) ? entry.photos : [];
+    const preparedImages = [];
+    const returnedPhotos = [];
+
+    for (let i = 0; i < photos.length; i++) {
+      const p = photos[i];
+      if (!p?.blob) continue;
+      const photoId = (typeof p.id === 'string' && p.id) ? p.id : `${entry.id}-photo-${i}`;
+      const mime = (typeof p.mime === 'string' && p.mime.startsWith('image/'))
+        ? p.mime
+        : (p.blob.type && p.blob.type.startsWith('image/') ? p.blob.type : 'image/jpeg');
+      const ext = extFromMime(mime);
+      const relPath = makePhotoPath(entry.id, photoId, ext);
+
+      const data = await blobToBase64(p.blob);
+      await fsPlugin.writeFile({
+        path: relPath,
+        data,
+        directory: dataDir,
+        recursive: true,
+      });
+      writtenNewPaths.push(relPath);
+
+      const width = Number(p.width) || 0;
+      const height = Number(p.height) || 0;
+      const x = typeof p.x === 'number' ? p.x : null;
+      const y = typeof p.y === 'number' ? p.y : null;
+      const scale = typeof p.scale === 'number' ? p.scale : null;
+      const rot = typeof p.rot === 'number' ? p.rot : null;
+      const z = typeof p.z === 'number' ? Math.round(p.z) : i;
+      const rawLayoutJson = p.rawLayout ? JSON.stringify(p.rawLayout) : null;
+
+      preparedImages.push({
+        id: photoId,
+        entry_id: entry.id,
+        path: relPath,
+        mime,
+        width,
+        height,
+        x,
+        y,
+        scale,
+        rot,
+        z,
+        raw_layout_json: rawLayoutJson,
+      });
+
+      /** @type {any} */
+      const outPhoto = { id: photoId, blob: p.blob, mime, width, height };
+      if (x !== null) outPhoto.x = x;
+      if (y !== null) outPhoto.y = y;
+      if (scale !== null) outPhoto.scale = scale;
+      if (rot !== null) outPhoto.rot = rot;
+      outPhoto.z = z;
+      const rawLayout = parseJsonOrNull(rawLayoutJson);
+      if (rawLayout) outPhoto.rawLayout = rawLayout;
+      returnedPhotos.push(outPhoto);
+    }
+
+    const now = Date.now();
+    const createdAt = typeof entry.createdAt === 'number' ? entry.createdAt : now;
+    const sealedAt = entry.sealedAt ?? null;
+    const text = entry.text ?? '';
+    const styleJson = entry.style !== undefined && entry.style !== null ? JSON.stringify(entry.style) : null;
+    const restJson = entry.rest ? JSON.stringify(entry.rest) : null;
+
+    return {
+      entryParams: [
+        entry.id,
+        entry.dateKey,
+        createdAt,
+        sealedAt,
+        now,
+        text,
+        styleJson,
+        restJson,
+      ],
+      entryId: entry.id,
+      images: preparedImages,
+      normalized: {
+        id: entry.id,
+        dateKey: entry.dateKey,
+        createdAt,
+        sealedAt: sealedAt === null ? null : Number(sealedAt),
+        text,
+        style: parseJsonOrNull(styleJson),
+        photos: returnedPhotos,
+        rest: parseJsonOrNull(restJson),
+      },
+    };
+  }
+
+  async function writeEntryInTx(prepared) {
+    await sqliteConn.run(
+      `INSERT OR REPLACE INTO entries
+        (id, date_key, created_at, sealed_at, updated_at, text, style, rest_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
+      prepared.entryParams,
+      false,
+    );
+
+    await sqliteConn.run(`DELETE FROM images WHERE entry_id = ?;`, [prepared.entryId], false);
+    for (const img of prepared.images) {
+      await sqliteConn.run(
+        `INSERT INTO images
+          (id, entry_id, path, mime, width, height, x, y, scale, rot, z, raw_layout_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        [
+          img.id,
+          img.entry_id,
+          img.path,
+          img.mime,
+          img.width,
+          img.height,
+          img.x,
+          img.y,
+          img.scale,
+          img.rot,
+          img.z,
+          img.raw_layout_json,
+        ],
+        false,
+      );
+    }
+  }
+
+  async function findUnreferencedPathsInTx(candidatePaths) {
+    const unique = [...new Set(candidatePaths.filter(Boolean))];
+    if (unique.length === 0) return [];
+    const refRes = await sqliteConn.query(`SELECT path FROM images;`);
+    const stillReferenced = new Set((refRes?.values ?? []).map((r) => r.path));
+    return unique.filter((p) => !stillReferenced.has(p));
   }
 
   const settings = {
@@ -298,11 +494,29 @@ export function createNativeStorage(opts = {}) {
     await ensureDb();
     const res = await sqliteConn.query(`SELECT * FROM entries ORDER BY created_at ASC;`);
     const rows = res?.values ?? [];
+    if (rows.length === 0) return [];
+    const imgRes = await sqliteConn.query(
+      `SELECT id, entry_id, path, mime, width, height, x, y, scale, rot, z, raw_layout_json
+       FROM images ORDER BY z ASC, rowid ASC;`,
+    );
+    const byEntry = groupImagesByEntry(imgRes?.values);
     const entries = [];
     for (const row of rows) {
-      entries.push(await rowToEntry(row));
+      entries.push(await hydrateEntry(row, byEntry.get(row.id)));
     }
     return entries;
+  }
+
+  async function listEntryMeta() {
+    await ensureDb();
+    const res = await sqliteConn.query(
+      `SELECT e.id, e.date_key, e.created_at, e.sealed_at, e.text, e.style, e.rest_json, COUNT(i.id) AS photo_count
+       FROM entries e
+       LEFT JOIN images i ON i.entry_id = e.id
+       GROUP BY e.id
+       ORDER BY e.created_at ASC;`,
+    );
+    return (res?.values ?? []).map(rowToEntryMeta);
   }
 
   async function get(id) {
@@ -310,114 +524,70 @@ export function createNativeStorage(opts = {}) {
     await ensureDb();
     const res = await sqliteConn.query(`SELECT * FROM entries WHERE id = ?;`, [id]);
     const row = res?.values?.[0];
-    return row ? rowToEntry(row) : null;
+    if (!row) return null;
+    const imgRes = await sqliteConn.query(
+      `SELECT id, entry_id, path, mime, width, height, x, y, scale, rot, z, raw_layout_json
+       FROM images WHERE entry_id = ? ORDER BY z ASC, rowid ASC;`,
+      [row.id],
+    );
+    return hydrateEntry(row, imgRes?.values);
   }
 
   async function getByDate(dateKey) {
     await ensureDb();
-    const res = await sqliteConn.query(`SELECT * FROM entries WHERE date_key = ?;`, [dateKey]);
+    const res = await sqliteConn.query(
+      `SELECT * FROM entries WHERE date_key = ? ORDER BY created_at ASC;`,
+      [dateKey],
+    );
     const rows = res?.values ?? [];
+    if (rows.length === 0) return [];
+    const imgRes = await sqliteConn.query(
+      `SELECT id, entry_id, path, mime, width, height, x, y, scale, rot, z, raw_layout_json
+       FROM images WHERE entry_id IN (SELECT id FROM entries WHERE date_key = ?)
+       ORDER BY z ASC, rowid ASC;`,
+      [dateKey],
+    );
+    const byEntry = groupImagesByEntry(imgRes?.values);
     const entries = [];
     for (const row of rows) {
-      entries.push(await rowToEntry(row));
+      entries.push(await hydrateEntry(row, byEntry.get(row.id)));
     }
     return entries;
+  }
+
+  async function getByDateMeta(dateKey) {
+    await ensureDb();
+    const res = await sqliteConn.query(
+      `SELECT e.id, e.date_key, e.created_at, e.sealed_at, e.text, e.style, e.rest_json, COUNT(i.id) AS photo_count
+       FROM entries e
+       LEFT JOIN images i ON i.entry_id = e.id
+       WHERE e.date_key = ?
+       GROUP BY e.id
+       ORDER BY e.created_at ASC;`,
+      [dateKey],
+    );
+    return (res?.values ?? []).map(rowToEntryMeta);
   }
 
   async function save(entry) {
     if (!entry || !entry.id) throw new Error('Invalid entry');
     await ensureDb();
 
-    const prevImgsRes = await sqliteConn.query(
-      `SELECT id, path FROM images WHERE entry_id = ?;`,
-      [entry.id],
-    );
-    const prevPaths = new Set((prevImgsRes?.values ?? []).map((r) => r.path));
-    const keptPaths = new Set();
     const writtenNewPaths = [];
-
-    const photos = Array.isArray(entry.photos) ? entry.photos : [];
-    const preparedImages = [];
+    let prepared;
+    let oldPathsToDelete = [];
 
     try {
-      for (let i = 0; i < photos.length; i++) {
-        const p = photos[i];
-        if (!p?.blob) continue;
-        const photoId = (typeof p.id === 'string' && p.id) ? p.id : `${entry.id}-photo-${i}`;
-        const mime = (typeof p.mime === 'string' && p.mime.startsWith('image/'))
-          ? p.mime
-          : (p.blob.type && p.blob.type.startsWith('image/') ? p.blob.type : 'image/jpeg');
-        const ext = extFromMime(mime);
-        const relPath = `images/${safePathSegment(entry.id, 'item')}-${safePathSegment(photoId, 'item')}.${ext}`;
-        assertRelativePath(relPath);
-
-        const data = await blobToBase64(p.blob);
-        await fsPlugin.writeFile({
-          path: relPath,
-          data,
-          directory: dataDir,
-          recursive: true,
-        });
-        keptPaths.add(relPath);
-        if (!prevPaths.has(relPath)) {
-          writtenNewPaths.push(relPath);
-        }
-
-        preparedImages.push({
-          id: photoId,
-          entry_id: entry.id,
-          path: relPath,
-          mime,
-          width: Number(p.width) || 0,
-          height: Number(p.height) || 0,
-          x: typeof p.x === 'number' ? p.x : null,
-          y: typeof p.y === 'number' ? p.y : null,
-          scale: typeof p.scale === 'number' ? p.scale : null,
-          rot: typeof p.rot === 'number' ? p.rot : null,
-          z: typeof p.z === 'number' ? Math.round(p.z) : i,
-          raw_layout_json: p.rawLayout ? JSON.stringify(p.rawLayout) : null,
-        });
-      }
-
-      const now = Date.now();
-      await sqliteConn.run(
-        `INSERT OR REPLACE INTO entries
-          (id, date_key, created_at, sealed_at, updated_at, text, style, rest_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
-        [
-          entry.id,
-          entry.dateKey,
-          typeof entry.createdAt === 'number' ? entry.createdAt : now,
-          entry.sealedAt ?? null,
-          now,
-          entry.text ?? '',
-          entry.style !== undefined && entry.style !== null ? JSON.stringify(entry.style) : null,
-          entry.rest ? JSON.stringify(entry.rest) : null,
-        ],
-      );
-
-      await sqliteConn.run(`DELETE FROM images WHERE entry_id = ?;`, [entry.id]);
-      for (const img of preparedImages) {
-        await sqliteConn.run(
-          `INSERT INTO images
-            (id, entry_id, path, mime, width, height, x, y, scale, rot, z, raw_layout_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-          [
-            img.id,
-            img.entry_id,
-            img.path,
-            img.mime,
-            img.width,
-            img.height,
-            img.x,
-            img.y,
-            img.scale,
-            img.rot,
-            img.z,
-            img.raw_layout_json,
-          ],
+      prepared = await prepareEntryWrite(entry, writtenNewPaths);
+      oldPathsToDelete = await withTransaction(async () => {
+        const prevImgsRes = await sqliteConn.query(
+          `SELECT path FROM images WHERE entry_id = ?;`,
+          [entry.id],
         );
-      }
+        const prevPaths = (prevImgsRes?.values ?? []).map((r) => r.path);
+        await writeEntryInTx(prepared);
+        return findUnreferencedPathsInTx(prevPaths);
+      });
     } catch (err) {
       for (const p of writtenNewPaths) {
         await deleteFileSafe(p);
@@ -425,29 +595,30 @@ export function createNativeStorage(opts = {}) {
       throw err;
     }
 
-    // Delete any previously stored image files that were removed from this entry.
-    for (const oldPath of prevPaths) {
-      if (!keptPaths.has(oldPath)) {
-        await deleteFileSafe(oldPath);
-      }
+    for (const oldPath of oldPathsToDelete) {
+      await deleteFileSafe(oldPath);
     }
 
-    return get(entry.id);
+    return prepared.normalized;
   }
 
   async function remove(id) {
     if (!id) return false;
     await ensureDb();
-    const existing = await sqliteConn.query(`SELECT id FROM entries WHERE id = ?;`, [id]);
-    if (!existing?.values?.length) return false;
+    const oldPathsToDelete = await withTransaction(async () => {
+      const existing = await sqliteConn.query(`SELECT id FROM entries WHERE id = ?;`, [id]);
+      if (!existing?.values?.length) return null;
 
-    const imgRes = await sqliteConn.query(`SELECT path FROM images WHERE entry_id = ?;`, [id]);
-    const paths = (imgRes?.values ?? []).map((r) => r.path);
+      const imgRes = await sqliteConn.query(`SELECT path FROM images WHERE entry_id = ?;`, [id]);
+      const paths = (imgRes?.values ?? []).map((r) => r.path);
 
-    await sqliteConn.run(`DELETE FROM images WHERE entry_id = ?;`, [id]);
-    await sqliteConn.run(`DELETE FROM entries WHERE id = ?;`, [id]);
+      await sqliteConn.run(`DELETE FROM images WHERE entry_id = ?;`, [id], false);
+      await sqliteConn.run(`DELETE FROM entries WHERE id = ?;`, [id], false);
+      return findUnreferencedPathsInTx(paths);
+    });
+    if (oldPathsToDelete === null) return false;
 
-    for (const p of paths) {
+    for (const p of oldPathsToDelete) {
       await deleteFileSafe(p);
     }
     return true;
@@ -467,20 +638,24 @@ export function createNativeStorage(opts = {}) {
 
   async function setMeta(key, value) {
     await ensureDb();
+    const normalized = value === undefined ? null : value;
     await sqliteConn.run(
       `INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?);`,
-      [key, JSON.stringify(value)],
+      [key, JSON.stringify(normalized)],
     );
   }
 
   async function clear() {
     await ensureDb();
-    const imgRes = await sqliteConn.query(`SELECT path FROM images;`);
-    const paths = (imgRes?.values ?? []).map((r) => r.path);
+    const paths = await withTransaction(async () => {
+      const imgRes = await sqliteConn.query(`SELECT path FROM images;`);
+      const oldPaths = (imgRes?.values ?? []).map((r) => r.path);
 
-    await sqliteConn.run(`DELETE FROM images;`);
-    await sqliteConn.run(`DELETE FROM entries;`);
-    await sqliteConn.run(`DELETE FROM meta;`);
+      await sqliteConn.run(`DELETE FROM images;`, [], false);
+      await sqliteConn.run(`DELETE FROM entries;`, [], false);
+      await sqliteConn.run(`DELETE FROM meta;`, [], false);
+      return oldPaths;
+    });
 
     for (const p of paths) {
       await deleteFileSafe(p);
@@ -499,23 +674,101 @@ export function createNativeStorage(opts = {}) {
     }
     await ensureDb();
 
+    const writtenNewPaths = [];
+    const preparedWrites = [];
     let added = 0;
     let replaced = 0;
     let skipped = 0;
+    let oldPathsToDelete = [];
+    let unusedNewPaths = [];
 
-    for (const entry of parsed.entries) {
-      const existing = await sqliteConn.query(`SELECT id FROM entries WHERE id = ?;`, [entry.id]);
-      if (existing?.values?.length) {
-        if (duplicateStrategy === 'skip') {
-          skipped += 1;
-          continue;
+    try {
+      const existingRes = await sqliteConn.query(`SELECT id FROM entries;`);
+      const seenIds = new Set((existingRes?.values ?? []).map((r) => r.id));
+
+      for (const entry of parsed.entries) {
+        if (!entry || !entry.id) throw new Error('Invalid entry');
+        if (seenIds.has(entry.id)) {
+          if (duplicateStrategy === 'skip') {
+            skipped += 1;
+            continue;
+          }
+          preparedWrites.push(await prepareEntryWrite(entry, writtenNewPaths));
+          replaced += 1;
+        } else {
+          preparedWrites.push(await prepareEntryWrite(entry, writtenNewPaths));
+          seenIds.add(entry.id);
+          added += 1;
         }
-        await save(entry);
-        replaced += 1;
-      } else {
-        await save(entry);
-        added += 1;
       }
+
+      if (preparedWrites.length > 0) {
+        const cleanup = await withTransaction(async () => {
+          const txExistingRes = await sqliteConn.query(`SELECT id FROM entries;`);
+          const txSeenIds = new Set((txExistingRes?.values ?? []).map((r) => r.id));
+          const allImgsRes = await sqliteConn.query(`SELECT entry_id, path FROM images;`);
+          const oldPathsByEntry = new Map();
+          for (const row of allImgsRes?.values ?? []) {
+            let bucket = oldPathsByEntry.get(row.entry_id);
+            if (!bucket) {
+              bucket = [];
+              oldPathsByEntry.set(row.entry_id, bucket);
+            }
+            bucket.push(row.path);
+          }
+
+          let txAdded = 0;
+          let txReplaced = 0;
+          let txSkipped = skipped;
+          const replacedOldPaths = [];
+          const skippedNewPaths = [];
+
+          for (const prepared of preparedWrites) {
+            if (txSeenIds.has(prepared.entryId)) {
+              if (duplicateStrategy === 'skip') {
+                txSkipped += 1;
+                for (const img of prepared.images) skippedNewPaths.push(img.path);
+                continue;
+              }
+              replacedOldPaths.push(...(oldPathsByEntry.get(prepared.entryId) ?? []));
+              await writeEntryInTx(prepared);
+              oldPathsByEntry.set(prepared.entryId, prepared.images.map((i) => i.path));
+              txReplaced += 1;
+            } else {
+              await writeEntryInTx(prepared);
+              oldPathsByEntry.set(prepared.entryId, prepared.images.map((i) => i.path));
+              txSeenIds.add(prepared.entryId);
+              txAdded += 1;
+            }
+          }
+
+          return {
+            added: txAdded,
+            replaced: txReplaced,
+            skipped: txSkipped,
+            oldPathsToDelete: await findUnreferencedPathsInTx(replacedOldPaths),
+            unusedNewPaths: skippedNewPaths,
+          };
+        });
+
+        added = cleanup.added;
+        replaced = cleanup.replaced;
+        skipped = cleanup.skipped;
+        oldPathsToDelete = cleanup.oldPathsToDelete;
+        unusedNewPaths = cleanup.unusedNewPaths;
+      }
+    } catch (err) {
+      for (const p of writtenNewPaths) {
+        await deleteFileSafe(p);
+      }
+      throw err;
+    }
+
+    for (const p of unusedNewPaths) {
+      await deleteFileSafe(p);
+    }
+    for (const p of oldPathsToDelete) {
+      await deleteFileSafe(p);
     }
 
     if (applySettings && parsed.settings) {
@@ -544,8 +797,10 @@ export function createNativeStorage(opts = {}) {
     driver: 'native',
     init,
     list,
+    listEntryMeta,
     get,
     getByDate,
+    getByDateMeta,
     save,
     delete: remove,
     getMeta,

@@ -5,6 +5,7 @@ import { createPlant } from './env/plants.js';
 import { createCupboard } from './env/cupboard.js';
 import { mergeStaticGeos } from './env/geom.js';
 import { mulberry32 } from './core/math.js';
+import { prefersReducedMotion } from './core/motion.js';
 import {
   LAMP_PRESETS,
   PLANT_PRESETS,
@@ -407,11 +408,30 @@ function createYellowPencilProp(shadowTex) {
  * @param {THREE.LoadingManager} [loadingManager]
  * @param {{ windowTheme?: string, lampStyle?: string, plantStyle?: string }} [initialRoom]
  */
+function capAniso(raw, level) {
+  const max = Math.max(1, Number(raw) || 1);
+  if (level === 'low') return 1;
+  if (level === 'med') return Math.min(4, max);
+  return Math.min(8, max);
+}
+
+function isPresetAllowed(kind, id, allowedIds) {
+  if (!allowedIds) return true;
+  const setOrArr = allowedIds[kind];
+  if (setOrArr == null) return true;
+  if (typeof setOrArr.has === 'function') return setOrArr.has(id);
+  if (Array.isArray(setOrArr)) return setOrArr.includes(id);
+  return true;
+}
+
 export function createEnvironment(scene, renderer, loadingManager, initialRoom = {}) {
   const group = new THREE.Group();
   group.name = 'windowsillEnvironment';
 
-  const maxAniso = renderer?.capabilities?.getMaxAnisotropy?.() ?? 4;
+  const rawMaxAniso = renderer?.capabilities?.getMaxAnisotropy?.() ?? 4;
+  const getTier = (override) => override || document.documentElement?.dataset?.tier || initialRoom.tier || 'high';
+  const getAniso = (override) => capAniso(rawMaxAniso, getTier(override));
+  const maxAniso = getAniso();
   const loader = new THREE.TextureLoader(loadingManager);
   const swapLoader = new THREE.TextureLoader();
   const uWindTime = { value: 0 };
@@ -434,14 +454,9 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
   /** @type {{ group: THREE.Object3D, elapsed: number, duration: number } | null} */
   let plantTransition = null;
 
-  function envPrefersReducedMotion() {
-    return typeof window.matchMedia === 'function'
-      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  }
-
   function beginSwapSettle(target, kind) {
     if (!target) return;
-    if (envPrefersReducedMotion()) {
+    if (prefersReducedMotion()) {
       target.scale.setScalar(1);
       if (kind === 'lamp') lampTransition = null;
       else plantTransition = null;
@@ -470,11 +485,11 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
     return entry;
   }
 
-  // Idle prewarm of alternative window textures & lamp/plant variants so taps swap instantly.
+  // On-demand progressive prewarm of allowed room variants (never runs eagerly on boot).
   const prewarmCamera = new THREE.PerspectiveCamera(32, 1, 0.08, 60);
-  /** @type {Array<{ type: 'window'|'lamp'|'plant'|'compile-plant', id: string }>} */
+  /** @type {Array<{ type: 'window'|'lamp'|'plant'|'compile-plant', id: string, tier?: string }>} */
   let prewarmTasks = [];
-  let prewarmStarted = false;
+  let prewarmQueued = new Set();
   let prewarmScheduled = false;
   let prewarmTimer = 0;
   let prewarmIdleHandle = null;
@@ -508,6 +523,7 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
   }
 
   function executePrewarmTask(task) {
+    const taskAniso = getAniso(task.tier);
     if (task.type === 'window') {
       if (windowTexCache.has(task.id)) return;
       const preset = getWindowPreset(task.id);
@@ -519,7 +535,7 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
             return;
           }
           tex.colorSpace = THREE.SRGBColorSpace;
-          tex.anisotropy = maxAniso;
+          tex.anisotropy = taskAniso;
           windowTexCache.set(preset.id, tex);
           try {
             renderer.initTexture(tex);
@@ -538,7 +554,7 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
     if (task.type === 'lamp') {
       let lamp = lampCache.get(task.id);
       if (!lamp) {
-        lamp = createLamp(task.id, { maxAniso, shadowTex, booksTopY });
+        lamp = createLamp(task.id, { maxAniso: taskAniso, shadowTex, booksTopY });
         lampCache.set(task.id, lamp);
       }
       precompileRoot(lamp.group);
@@ -549,7 +565,7 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
       let plant = plantCache.get(task.id);
       if (!plant) {
         plant = createPlant(task.id, {
-          maxAniso,
+          maxAniso: taskAniso,
           loadingManager: undefined,
           uWindTime,
           showHanging: hangingVisible,
@@ -559,7 +575,11 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
           plant.readyPromise
             .then(() => {
               if (disposed || plantCache.get(task.id) !== plant) return;
-              prewarmTasks.push({ type: 'compile-plant', id: task.id });
+              const compileKey = `compile-plant:${task.id}`;
+              if (!prewarmQueued.has(compileKey)) {
+                prewarmQueued.add(compileKey);
+                prewarmTasks.push({ type: 'compile-plant', id: task.id, tier: task.tier });
+              }
               schedulePrewarmIdle(0);
             })
             .catch(() => {});
@@ -619,6 +639,7 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
     if (disposed) return;
     const task = prewarmTasks.shift();
     if (!task) return;
+    prewarmQueued.delete(`${task.type}:${task.id}`);
     try {
       executePrewarmTask(task);
     } catch (err) {
@@ -629,6 +650,7 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
 
   function cancelPrewarm() {
     prewarmTasks = [];
+    prewarmQueued.clear();
     if (prewarmTimer) {
       clearTimeout(prewarmTimer);
       prewarmTimer = 0;
@@ -643,30 +665,59 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
   }
 
   /**
-   * Begin progressive idle prewarming after boot.
-   * @param {{ tier?: 'low'|'med'|'high' }} [options]
+   * Progressively prewarm allowed room variants on demand (e.g. when Customize Room opens).
+   * Skips locked items when `allowedIds` is supplied and skips heavy builds on `low` / low-RAM devices.
+   * @param {{
+   *   categories?: Array<'window'|'lamp'|'plant'>,
+   *   allowedIds?: { window?: Set<string>|string[], lamp?: Set<string>|string[], plant?: Set<string>|string[] } | null,
+   *   tier?: 'low'|'med'|'high',
+   * }} [options]
    */
-  function startPrewarm({ tier } = {}) {
-    if (prewarmStarted || disposed) return;
-    prewarmStarted = true;
-    const level = tier || document.documentElement?.dataset?.tier || 'high';
-    const allowVariantPrewarm = level !== 'low';
-    const tasks = [];
-    for (const preset of WINDOW_PRESETS) {
-      if (!windowTexCache.has(preset.id)) tasks.push({ type: 'window', id: preset.id });
+  function prewarmVariants({ categories, allowedIds = null, tier } = {}) {
+    if (disposed) return;
+    const level = getTier(tier);
+    if (level === 'low') return;
+    const lowMem = typeof navigator !== 'undefined'
+      && Number.isFinite(navigator.deviceMemory)
+      && navigator.deviceMemory > 0
+      && navigator.deviceMemory <= 2;
+    const activeCats = Array.isArray(categories) && categories.length
+      ? categories
+      : ['window', 'lamp', 'plant'];
+
+    const enqueue = (type, id) => {
+      const key = `${type}:${id}`;
+      if (prewarmQueued.has(key)) return;
+      prewarmQueued.add(key);
+      prewarmTasks.push({ type, id, tier: level });
+    };
+
+    if (activeCats.includes('window')) {
+      for (const preset of WINDOW_PRESETS) {
+        if (windowTexCache.has(preset.id)) continue;
+        if (!isPresetAllowed('window', preset.id, allowedIds)) continue;
+        enqueue('window', preset.id);
+      }
     }
-    if (allowVariantPrewarm) {
+    if (!lowMem && activeCats.includes('lamp')) {
       for (const preset of LAMP_PRESETS) {
-        if (!lampCache.has(preset.id)) tasks.push({ type: 'lamp', id: preset.id });
-      }
-      for (const preset of PLANT_PRESETS) {
-        if (!plantCache.has(preset.id)) tasks.push({ type: 'plant', id: preset.id });
+        if (lampCache.has(preset.id)) continue;
+        if (!isPresetAllowed('lamp', preset.id, allowedIds)) continue;
+        enqueue('lamp', preset.id);
       }
     }
-    if (!tasks.length) return;
-    prewarmTasks = tasks;
-    schedulePrewarmIdle(1400);
+    if (!lowMem && activeCats.includes('plant')) {
+      for (const preset of PLANT_PRESETS) {
+        if (plantCache.has(preset.id)) continue;
+        if (!isPresetAllowed('plant', preset.id, allowedIds)) continue;
+        enqueue('plant', preset.id);
+      }
+    }
+    if (prewarmTasks.length) schedulePrewarmIdle(120);
   }
+
+  /** No-op compatibility shim: eager boot prewarming is disabled; use prewarmVariants() on demand. */
+  function startPrewarm() {}
 
   const shadowTex = createContactShadowTex();
   const plaster = createPlasterTextures(maxAniso);
@@ -885,7 +936,7 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
           return;
         }
         tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = maxAniso;
+        tex.anisotropy = getAniso();
         windowTexCache.set(preset.id, tex);
         if (reqId === windowThemeReqId) {
           plateMat.map = tex;
@@ -930,7 +981,7 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
     let plant = plantCache.get(plantId);
     if (!plant) {
       plant = createPlant(plantId, {
-        maxAniso,
+        maxAniso: getAniso(),
         loadingManager,
         uWindTime,
         showHanging: hangingVisible,
@@ -1112,7 +1163,7 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
     }
     let lamp = lampCache.get(lampId);
     if (!lamp) {
-      lamp = createLamp(lampId, { maxAniso, shadowTex, booksTopY });
+      lamp = createLamp(lampId, { maxAniso: getAniso(), shadowTex, booksTopY });
       lampCache.set(lampId, lamp);
     }
     lamp.group.position.copy(lanternWorldPos);
@@ -1257,6 +1308,7 @@ export function createEnvironment(scene, renderer, loadingManager, initialRoom =
     setLampStyle,
     setPlantStyle,
     startPrewarm,
+    prewarmVariants,
     isTransitioning: () => Boolean(lampTransition || plantTransition),
     setSparePaperVisible(visible) {
       const v = Boolean(visible);

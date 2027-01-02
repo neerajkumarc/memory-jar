@@ -4,6 +4,8 @@
  * - Optional ?debug lil-gui panel (exposure, tone mapping, lights, glass, lid, camera, post, quality)
  */
 
+import { prefersReducedMotion as getPrefersReducedMotion } from './core/motion.js';
+
 const LOADER_QUOTES = [
   ['Collect moments, not things'],
   ['Life is a collection of moments.'],
@@ -47,9 +49,7 @@ export function createLoadingOverlay(root) {
   const fillEl = el.querySelector('.mj-loader-progress-fill');
   const quoteEl = el.querySelector('.mj-loader-quote');
 
-  const prefersReducedMotion =
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const prefersReducedMotion = getPrefersReducedMotion();
 
   let removeTimer = 0;
   let finishTimer = 0;

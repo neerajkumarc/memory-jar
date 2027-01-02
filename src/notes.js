@@ -138,7 +138,7 @@ export function createNotes({ physics, scene }) {
     aoMap: maps.aoMap,
     aoMapIntensity: 0.55,
     metalness: 0.0,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
     transparent: false, // CRITICAL: must be opaque so Three.js transmission pass renders it!
   });
 

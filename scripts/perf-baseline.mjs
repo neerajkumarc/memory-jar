@@ -40,6 +40,11 @@ const SCENARIOS = [
   { name: 'seed365-desktop', query: '?seed=365', viewport: { width: 1920, height: 1080 }, hasTouch: false },
   { name: 'seed365-mobile', query: '?seed=365', viewport: { width: 390, height: 844 }, hasTouch: true },
   { name: 'seed365-mobile-low', query: '?seed=365&tier=low', viewport: { width: 390, height: 844 }, hasTouch: true },
+  { name: 'seed365-desktop-high', query: '?seed=365&tier=high', viewport: { width: 1920, height: 1080 }, hasTouch: false },
+  { name: 'seed365-desktop-med', query: '?seed=365&tier=med', viewport: { width: 1920, height: 1080 }, hasTouch: false },
+  { name: 'seed365-desktop-low', query: '?seed=365&tier=low', viewport: { width: 1920, height: 1080 }, hasTouch: false },
+  { name: 'seed365-mobile-high', query: '?seed=365&tier=high', viewport: { width: 390, height: 844 }, hasTouch: true },
+  { name: 'seed365-mobile-med', query: '?seed=365&tier=med', viewport: { width: 390, height: 844 }, hasTouch: true },
 ];
 
 async function measureScenario(browser, scenario) {
@@ -122,9 +127,14 @@ async function measureScenario(browser, scenario) {
       triangles = info.render.triangles;
       info.autoReset = prevAutoReset;
     }
+    const canvas = document.querySelector('canvas');
     const mem = performance.memory;
 
     return {
+      tier: document.documentElement.dataset.tier || null,
+      dpr: window.devicePixelRatio,
+      rendererPR: renderer?.getPixelRatio?.() ?? null,
+      canvasSize: canvas ? `${canvas.width}x${canvas.height}` : null,
       fps: Number(fps.toFixed(1)),
       avgFrameMs: Number(avgFrameMs.toFixed(1)),
       framesSampled: samples.length,
@@ -132,6 +142,7 @@ async function measureScenario(browser, scenario) {
       triangles,
       textures: info?.memory?.textures ?? null,
       geometries: info?.memory?.geometries ?? null,
+      programs: info?.programs?.length ?? null,
       autoReset: prevAutoReset,
       jsHeapMB: mem ? Number((mem.usedJSHeapSize / (1024 * 1024)).toFixed(2)) : null,
       dbNoteCount,
@@ -161,7 +172,7 @@ async function run() {
       console.log(`Running ${scenario.name} (${scenario.viewport.width}x${scenario.viewport.height} ${scenario.query})...`);
       const res = await measureScenario(browser, scenario);
       results.push(res);
-      console.log(`  load=${res.loadTimeMs}ms fps=${res.fps} frame=${res.avgFrameMs}ms calls=${res.drawCalls} tris=${res.triangles} tex=${res.textures} geom=${res.geometries} db=${res.dbNoteCount} vis=${res.visibleNotes} heap=${res.jsHeapMB}MB`);
+      console.log(`  tier=${res.tier} pr=${res.rendererPR} canvas=${res.canvasSize} load=${res.loadTimeMs}ms fps=${res.fps} frame=${res.avgFrameMs}ms calls=${res.drawCalls} tris=${res.triangles} tex=${res.textures} geom=${res.geometries} prog=${res.programs} db=${res.dbNoteCount} vis=${res.visibleNotes} heap=${res.jsHeapMB}MB`);
     }
   } finally {
     await browser.close();

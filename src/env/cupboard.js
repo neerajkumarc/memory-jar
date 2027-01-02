@@ -3,6 +3,7 @@ import gsap from 'gsap';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeStaticGeos } from './geom.js';
 import { mulberry32 } from '../core/math.js';
+import { prefersReducedMotion } from '../core/motion.js';
 
 // ---- Spatial constants matching src/environment.js (1 unit = 10 cm, desk top y = 0) ----
 const BAY_W = 4.6;
@@ -62,14 +63,6 @@ function shortestAngleDelta(from, to) {
   if (d > Math.PI) d -= Math.PI * 2;
   if (d <= -Math.PI) d += Math.PI * 2;
   return d;
-}
-
-/** Check user reduced-motion preference safely (SSR/node-safe). */
-function prefersReducedMotion() {
-  return Boolean(
-    typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
-  );
 }
 
 /** Clone and repeat-configure a caller texture without mutating the source instance. */
@@ -277,8 +270,8 @@ function createMiniContactShadowTex() {
 
 /** Warm plaster/linen texture for the lower cupboard skirt (below the oak plinth). */
 function createPlinthWallTexture(maxAniso) {
-  const w = 1024;
-  const h = 320;
+  const w = 512;
+  const h = 160;
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -290,10 +283,10 @@ function createPlinthWallTexture(maxAniso) {
   ctx.fillRect(0, 0, w, h);
 
   // Fine low-contrast grain & speckle
-  for (let i = 0; i < 7200; i++) {
+  for (let i = 0; i < 2400; i++) {
     const x = rng() * w;
     const y = rng() * h;
-    const s = 0.7 + rng() * 1.7;
+    const s = 0.5 + rng() * 1.1;
     const light = rng() > 0.5;
     ctx.fillStyle = light
       ? `rgba(247, 239, 224, ${0.04 + rng() * 0.08})`
@@ -302,7 +295,7 @@ function createPlinthWallTexture(maxAniso) {
   }
 
   // Very subtle vertical streaks / soft washed bands
-  for (let i = 0; i < 90; i++) {
+  for (let i = 0; i < 65; i++) {
     const x = rng() * w;
     const y0 = rng() * h * 0.45;
     const len = h * (0.35 + rng() * 0.65);
@@ -313,7 +306,7 @@ function createPlinthWallTexture(maxAniso) {
     grad.addColorStop(0.5, light ? `rgba(250, 243, 230, ${a})` : `rgba(150, 130, 104, ${a})`);
     grad.addColorStop(1.0, light ? 'rgba(250, 243, 230, 0)' : 'rgba(150, 130, 104, 0)');
     ctx.strokeStyle = grad;
-    ctx.lineWidth = 2 + rng() * 9;
+    ctx.lineWidth = 1 + rng() * 4.5;
     ctx.beginPath();
     ctx.moveTo(x, y0);
     ctx.lineTo(x + (rng() - 0.5) * 8, y0 + len);
@@ -405,6 +398,7 @@ function createFloorContactShadowTex() {
 function paintYearTagCanvas(canvas, { year, count, isActive, isFuture }) {
   const w = canvas.width;
   const h = canvas.height;
+  const s = w / 512;
   const ctx = canvas.getContext('2d');
   const rng = mulberry32(Number(year) || 2026);
 
@@ -417,15 +411,16 @@ function paintYearTagCanvas(canvas, { year, count, isActive, isFuture }) {
   ctx.fillRect(0, 0, w, h);
 
   // Subtle organic pulp flecks
-  for (let i = 0; i < 220; i++) {
+  const fleckCount = Math.round(220 * Math.max(0.5, s));
+  for (let i = 0; i < fleckCount; i++) {
     const fx = rng() * w;
     const fy = rng() * h;
-    const len = 3 + rng() * 11;
+    const len = (3 + rng() * 11) * s;
     const ang = rng() * Math.PI * 2;
     ctx.strokeStyle = rng() > 0.48
       ? 'rgba(130, 102, 72, 0.15)'
       : 'rgba(255, 248, 234, 0.22)';
-    ctx.lineWidth = 1.1 + rng() * 1.1;
+    ctx.lineWidth = (1.1 + rng() * 1.1) * s;
     ctx.beginPath();
     ctx.moveTo(fx, fy);
     ctx.lineTo(fx + Math.cos(ang) * len, fy + Math.sin(ang) * len);
@@ -436,17 +431,17 @@ function paintYearTagCanvas(canvas, { year, count, isActive, isFuture }) {
   ctx.strokeStyle = isActive
     ? 'rgba(196, 146, 58, 0.58)'
     : 'rgba(116, 88, 60, 0.24)';
-  ctx.lineWidth = isActive ? 18 : 14;
-  ctx.strokeRect(7, 7, w - 14, h - 14);
+  ctx.lineWidth = (isActive ? 18 : 14) * s;
+  ctx.strokeRect(7 * s, 7 * s, w - 14 * s, h - 14 * s);
 
   // Punched eyelet ring at top center (visual reinforce behind geometry eyelet)
   ctx.fillStyle = '#c9a25e';
   ctx.beginPath();
-  ctx.arc(w / 2, h * 0.115, 24, 0, Math.PI * 2);
+  ctx.arc(w / 2, h * 0.115, 24 * s, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#5c4632';
   ctx.beginPath();
-  ctx.arc(w / 2, h * 0.115, 13, 0, Math.PI * 2);
+  ctx.arc(w / 2, h * 0.115, 13 * s, 0, Math.PI * 2);
   ctx.fill();
 
   // Year (handwritten Caveat, using real bundled weight 500 — no synthetic faux-bold)
@@ -454,17 +449,17 @@ function paintYearTagCanvas(canvas, { year, count, isActive, isFuture }) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#2a211a';
-  ctx.font = '500 188px "Caveat", cursive';
+  ctx.font = `500 ${Math.round(188 * s)}px "Caveat", cursive`;
   ctx.fillText(String(year), w / 2, h * 0.40, w * 0.86);
 
   // Subtitle: "Memories"
   ctx.fillStyle = '#4a3d31';
-  ctx.font = '500 84px "Caveat", cursive';
+  ctx.font = `500 ${Math.round(84 * s)}px "Caveat", cursive`;
   ctx.fillText('Memories', w / 2, h * 0.59, w * 0.80);
 
   // Curved hand-drawn underline
   ctx.strokeStyle = isActive ? '#b98934' : '#3d3228';
-  ctx.lineWidth = 6;
+  ctx.lineWidth = 6 * s;
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.moveTo(w * 0.22, h * 0.675);
@@ -474,22 +469,22 @@ function paintYearTagCanvas(canvas, { year, count, isActive, isFuture }) {
   // Subtle note-count / "Next year" pill badge
   const pillY = h * 0.815;
   const pillW = w * 0.60;
-  const pillH = 66;
+  const pillH = 66 * s;
   const pillX = (w - pillW) / 2;
   ctx.fillStyle = isFuture
     ? 'rgba(138, 154, 134, 0.22)'
     : (isActive ? 'rgba(201, 162, 94, 0.24)' : 'rgba(92, 70, 50, 0.10)');
   ctx.beginPath();
-  ctx.roundRect(pillX, pillY - pillH / 2, pillW, pillH, 33);
+  ctx.roundRect(pillX, pillY - pillH / 2, pillW, pillH, 33 * s);
   ctx.fill();
 
   if (isFuture) {
     ctx.strokeStyle = 'rgba(112, 134, 106, 0.45)';
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 3 * s;
     ctx.stroke();
   } else if (isActive) {
     ctx.strokeStyle = 'rgba(185, 137, 52, 0.55)';
-    ctx.lineWidth = 3.5;
+    ctx.lineWidth = 3.5 * s;
     ctx.stroke();
   }
 
@@ -498,8 +493,8 @@ function paintYearTagCanvas(canvas, { year, count, isActive, isFuture }) {
     : (count > 0 ? `${count} ${count === 1 ? 'note' : 'notes'}` : 'Empty jar');
 
   ctx.fillStyle = isFuture ? '#4d6149' : (isActive ? '#6d4c14' : '#574636');
-  ctx.font = '500 42px "Caveat", cursive';
-  ctx.fillText(labelText, w / 2, pillY + 2, pillW * 0.88);
+  ctx.font = `500 ${Math.round(42 * s)}px "Caveat", cursive`;
+  ctx.fillText(labelText, w / 2, pillY + 2 * s, pillW * 0.88);
   ctx.restore();
 }
 
@@ -1507,13 +1502,13 @@ export function createCupboard(scene, renderer, opts = {}) {
 
     // Front-facing cream kraft hang tag with Caveat year & note count
     const tagCanvas = document.createElement('canvas');
-    tagCanvas.width = 512;
-    tagCanvas.height = 640;
+    tagCanvas.width = 256;
+    tagCanvas.height = 320;
     paintYearTagCanvas(tagCanvas, { year, count: count || 0, isActive, isFuture });
 
     const tagTex = new THREE.CanvasTexture(tagCanvas);
     tagTex.colorSpace = THREE.SRGBColorSpace;
-    tagTex.anisotropy = Math.min(8, maxAniso);
+    tagTex.anisotropy = Math.min(4, maxAniso);
     tagTex.needsUpdate = true;
 
     const tagMat = new THREE.MeshStandardMaterial({

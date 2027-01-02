@@ -1928,6 +1928,20 @@ html[data-tier="low"] .mj-calendar {
   }
 }
 
+.mj-duplicate-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(28, 22, 16, 0.42);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  opacity: 1;
+  pointer-events: auto;
+}
+
 /* Low-tier battery saver substitutes: no backdrop-filter over moving canvas */
 html[data-tier="low"] .mj-icon-btn,
 html[data-tier="low"] .mj-popover,
@@ -1940,7 +1954,8 @@ html[data-tier="low"] .mj-hud-done,
 html[data-tier="low"] .mj-hud-hint,
 html[data-tier="low"] .mj-overlay,
 html[data-tier="low"] .mj-backup-overlay,
-html[data-tier="low"] .mj-privacy-overlay {
+html[data-tier="low"] .mj-privacy-overlay,
+html[data-tier="low"] .mj-duplicate-modal {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -2467,6 +2482,74 @@ html[data-tier="low"] body::after {
 .is-selected .mj-cust-check {
   opacity: 1;
   transform: scale(1);
+}
+
+/* Locked room customization card state (crisp readable contrast on all tiers, zero backdrop-filter) */
+.mj-cust-photo-card.is-locked {
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(42, 33, 26, 0.14);
+}
+
+.mj-cust-photo-card.is-locked img {
+  filter: grayscale(0.55) brightness(0.72) saturate(0.65);
+}
+
+.mj-cust-photo-card.is-locked::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(28, 22, 16, 0.12) 0%, rgba(28, 22, 16, 0.48) 100%);
+  pointer-events: none;
+}
+
+.mj-cust-lock-icon {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  background: rgba(30, 25, 21, 0.76);
+  color: var(--surface-linen);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(20, 14, 9, 0.28);
+  pointer-events: none;
+}
+
+.mj-cust-lock-pill {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  z-index: 1;
+  padding: 3px 7px;
+  border-radius: var(--radius-pill);
+  background: rgba(30, 25, 21, 0.80);
+  color: var(--surface-linen);
+  font-family: var(--sans);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid rgba(255, 248, 236, 0.14);
+  pointer-events: none;
+}
+
+.mj-cust-lock-icon[hidden],
+.mj-cust-lock-pill[hidden] {
+  display: none;
+}
+
+html[data-tier="low"] .mj-cust-lock-icon,
+html[data-tier="low"] .mj-cust-lock-pill {
+  background: rgba(30, 25, 21, 0.92);
 }
 
 .mj-customize-close:focus-visible,

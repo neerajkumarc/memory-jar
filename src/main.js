@@ -11,6 +11,9 @@ import { createAnimationSystem } from './animation.js';
 import { createPostProcessing } from './post-processing.js';
 import { createJournal } from './data/journal.js';
 import { getStorage } from './data/storage.js';
+import { QUALITY_STORAGE_KEY } from './data/backup.js';
+import { prefersReducedMotion } from './core/motion.js';
+import { validateRoomSelection } from './core/unlocks.js';
 import {
   WINDOW_THEME_KEY,
   LAMP_STYLE_KEY,
@@ -39,22 +42,63 @@ const yieldToPaint = () => new Promise((resolve) => {
   }
 });
 
-async function loadInitialRoomSettings() {
+async function loadInitialPreferences() {
   try {
     const store = getStorage();
     const all = await store.settings.getAll();
-    return normalizeRoomSettings(all);
+    return {
+      room: normalizeRoomSettings(all),
+      quality: all?.quality ?? null,
+    };
   } catch {
     try {
-      return normalizeRoomSettings({
-        windowTheme: window.localStorage?.getItem(WINDOW_THEME_KEY),
-        lampStyle: window.localStorage?.getItem(LAMP_STYLE_KEY),
-        plantStyle: window.localStorage?.getItem(PLANT_STYLE_KEY),
-      });
+      return {
+        room: normalizeRoomSettings({
+          windowTheme: window.localStorage?.getItem(WINDOW_THEME_KEY),
+          lampStyle: window.localStorage?.getItem(LAMP_STYLE_KEY),
+          plantStyle: window.localStorage?.getItem(PLANT_STYLE_KEY),
+        }),
+        quality: window.localStorage?.getItem(QUALITY_STORAGE_KEY) ?? null,
+      };
     } catch {
-      return { ...ROOM_DEFAULTS };
+      return { room: { ...ROOM_DEFAULTS }, quality: null };
     }
   }
+}
+
+function resolveInitialQuality(flags, savedQuality, gl) {
+  if (flags?.tier === 'low' || flags?.tier === 'med' || flags?.tier === 'high') {
+    return flags.tier;
+  }
+  if (savedQuality === 'low' || savedQuality === 'med' || savedQuality === 'high') {
+    return savedQuality;
+  }
+
+  const mem = Number(typeof navigator !== 'undefined' ? (/** @type {any} */ (navigator).deviceMemory || 0) : 0);
+  const cores = Number(typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency || 0) : 0);
+  const maxTex = gl ? Number(gl.getParameter(gl.MAX_TEXTURE_SIZE) || 0) : 0;
+  let rendererStr = '';
+  if (gl) {
+    try {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      if (ext) rendererStr = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
+    } catch {
+      // ignore restricted WebGL debug info
+    }
+  }
+  const weakGpuRe = /swiftshader|llvmpipe|software|adreno\s*(3|4|50[0-9]|51[0-9])|mali-(4|t[678]|g3|g5[12])|powervr\s*(sgx|ge8)/i;
+  if (
+    (mem > 0 && mem <= 2) ||
+    (cores > 0 && cores <= 2) ||
+    (maxTex > 0 && maxTex < 4096) ||
+    (rendererStr && weakGpuRe.test(rendererStr))
+  ) {
+    return 'low';
+  }
+  if ((mem > 0 && mem <= 4) || (cores > 0 && cores <= 4)) {
+    return 'med';
+  }
+  return 'high';
 }
 
 async function saveRoomSetting(key, value) {
@@ -107,9 +151,33 @@ async function boot() {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.08, 60);
   const bus = createBus();
+  const isDemoMode = flags?.demo !== null && flags?.demo !== undefined;
+  const journal = createJournal({
+    dateKey: flags.dateKey,
+    seed: flags.seed,
+    seedYears: flags.seedYears,
+    bus,
+  });
 
-  // Load persisted room preferences before constructing environment so boot never flashes a wrong theme
-  const initialRoom = await loadInitialRoomSettings();
+  // Load room prefs, quality pref & unlock state before building environment so locked presets never download or flash
+  const [prefs, bootMeta] = await Promise.all([
+    loadInitialPreferences(),
+    isDemoMode ? Promise.resolve(null) : (async () => {
+      await journal.init?.();
+      return journal.listEntryMeta();
+    })(),
+  ]);
+  const initialUnlockState = isDemoMode
+    ? { stats: { writtenNotes: 0, returnedNotes: 0 }, unlockedIds: [] }
+    : await journal.syncUnlocks(bootMeta ? bootMeta.filter((e) => e.sealedAt !== null).length : 0);
+  const validatedRoom = validateRoomSelection(prefs.room, initialUnlockState);
+  const initialRoom = {
+    windowTheme: validatedRoom.windowTheme,
+    lampStyle: validatedRoom.lampStyle,
+    plantStyle: validatedRoom.plantStyle,
+  };
+  let currentQuality = resolveInitialQuality(flags, prefs.quality, renderer.getContext());
+  document.documentElement.dataset.tier = currentQuality;
 
   // Environment + jar are synchronous (only their textures load via the LoadingManager)
   const environment = createEnvironment(scene, renderer, loadingManager, initialRoom);
@@ -119,7 +187,7 @@ async function boot() {
 
   // Parallelize independent async loads: HDRI (lighting) + Rapier physics world
   const [lighting, physics] = await Promise.all([
-    createLighting(scene, renderer, loadingManager),
+    createLighting(scene, renderer, loadingManager, { initialQuality: currentQuality }),
     createPhysicsWorld(),
   ]);
   // Apply saved window lighting & active lamp config before compileAsync/reveal
@@ -129,16 +197,8 @@ async function boot() {
 
   const notes = createNotes({ physics, scene, loadingManager });
   await yieldToPaint();
-  const journal = createJournal({
-    dateKey: flags.dateKey,
-    seed: flags.seed,
-    seedYears: flags.seedYears,
-    bus,
-  });
-  const post = createPostProcessing(renderer, scene, camera);
+  const post = createPostProcessing(renderer, scene, camera, { initialQuality: currentQuality });
 
-  // Single balanced-high quality (~15% lighter than max high; ?tier= kept for QA overrides)
-  let currentQuality = flags.tier || 'high';
   let animation = null;
 
   function applyQuality(level) {
@@ -166,13 +226,14 @@ async function boot() {
     root,
     canvas,
     initialRoom,
+    initialUnlockState,
+    getQuality: () => currentQuality,
     saveRoomSetting,
     onShadowDirty: () => rendererCtrl.requestShadowUpdate(),
   });
-  animation.dust?.setQuality?.(currentQuality);
   await yieldToPaint();
 
-  await animation.start();
+  await animation.start(bootMeta);
   await yieldToPaint();
 
   // Pre-compile all render programs & upload key textures before revealing the scene
@@ -186,7 +247,6 @@ async function boot() {
   post.render(0.016);
   await yieldToPaint();
   markLoaded();
-  environment.startPrewarm?.({ tier: currentQuality });
 
   // Ultra-cool adaptive render loop:
   // - 0 fps when tab is hidden OR HTML editor/reader covers the screen
@@ -205,6 +265,11 @@ async function boot() {
   let fastFrames = 0;
 
   function onActivity() {
+    const state = animation?.state?.get?.();
+    const activeAnim = Boolean(animation?.isActive?.());
+    if (!activeAnim && (state === 'WRITING' || state === 'READING')) {
+      return;
+    }
     lastPointerAt = performance.now();
     if (!document.hidden && running) {
       if (idleTimer) {
@@ -271,7 +336,7 @@ async function boot() {
         fastFrames = 0;
         if (slowFrames >= 8) {
           slowFrames = 0;
-          if (rendererCtrl.setDynamicScale(rendererCtrl.getDynamicScale() - 0.15)) {
+          if (rendererCtrl.setDynamicScale(rendererCtrl.getDynamicScale() - 0.10)) {
             post.resize(window.innerWidth, window.innerHeight);
           }
         }
@@ -280,7 +345,7 @@ async function boot() {
         slowFrames = 0;
         if (fastFrames >= 20) {
           fastFrames = 0;
-          if (rendererCtrl.setDynamicScale(rendererCtrl.getDynamicScale() + 0.10)) {
+          if (rendererCtrl.setDynamicScale(rendererCtrl.getDynamicScale() + 0.05)) {
             post.resize(window.innerWidth, window.innerHeight);
           }
         }
@@ -290,10 +355,9 @@ async function boot() {
       }
     }
 
-    const reduced = typeof window.matchMedia === 'function'
-      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduced && !activeAnim && !pointerHot) {
-      // Static calm mode for reduced motion: wake only on activity
+    const reduced = prefersReducedMotion();
+    if (reduced && !activeAnim) {
+      // Static calm mode for reduced motion: wake only on activity (no 1200ms pointer burst)
       return;
     }
     scheduleNext(activeAnim || pointerHot);
@@ -523,9 +587,9 @@ async function boot() {
     animation,
     director: animation,
     applyQuality,
-    setWindowTheme: (id) => animation.setWindowTheme(id),
-    setLampStyle: (id) => animation.setLampStyle(id),
-    setPlantStyle: (id) => animation.setPlantStyle(id),
+    setWindowTheme: (id, opts) => animation.setWindowTheme(id, opts),
+    setLampStyle: (id, opts) => animation.setLampStyle(id, opts),
+    setPlantStyle: (id, opts) => animation.setPlantStyle(id, opts),
     openCupboard: () => animation.openCupboard(),
     closeCupboard: () => animation.closeCupboard(),
     selectYear: (year) => animation.selectYear(year),

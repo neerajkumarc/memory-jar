@@ -5,9 +5,15 @@ import {
   WINDOW_PRESETS,
   normalizeRoomSettings,
 } from '../core/roomPresets.js';
+import {
+  getRequirementLabel,
+  getUnlockHint,
+  isUnlocked,
+} from '../core/unlocks.js';
 
 const ICON_CLOSE = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
 const ICON_CHECK = `<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
+const ICON_LOCK = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`;
 
 const TABS = [
   { id: 'window', label: 'Window' },
@@ -70,8 +76,21 @@ function createImageCard({ category, id, label, title, src, fallbackSrc, placeho
   badge.setAttribute('aria-hidden', 'true');
   badge.innerHTML = ICON_CHECK;
 
+  const lockIcon = document.createElement('span');
+  lockIcon.className = 'mj-cust-lock-icon';
+  lockIcon.setAttribute('aria-hidden', 'true');
+  lockIcon.innerHTML = ICON_LOCK;
+  lockIcon.hidden = true;
+
+  const lockPill = document.createElement('span');
+  lockPill.className = 'mj-cust-lock-pill';
+  lockPill.setAttribute('aria-hidden', 'true');
+  lockPill.hidden = true;
+
   card.appendChild(img);
   card.appendChild(badge);
+  card.appendChild(lockIcon);
+  card.appendChild(lockPill);
   card.addEventListener('click', onClick);
   return card;
 }
@@ -80,22 +99,27 @@ function createImageCard({ category, id, label, title, src, fallbackSrc, placeho
  * Create the frosted-glass room customization panel (right popover on desktop, fixed-height bottom sheet on phone).
  * @param {{
  *   root: HTMLElement,
+ *   unlockState?: any,
  *   onSelectWindow?: (id: string) => void,
  *   onSelectLamp?: (id: string) => void,
  *   onSelectPlant?: (id: string) => void,
+ *   onLockedSelect?: (category: 'window' | 'lamp' | 'plant', preset: any) => void,
  *   onOpenChange?: (open: boolean) => void,
  * }} opts
  */
 export function createCustomizePanel({
   root,
+  unlockState: initialUnlockState = null,
   onSelectWindow,
   onSelectLamp,
   onSelectPlant,
+  onLockedSelect,
   onOpenChange,
 }) {
   let isOpen = false;
   let activeTab = 'window';
   let current = normalizeRoomSettings(ROOM_DEFAULTS);
+  let unlockState = initialUnlockState;
 
   /** @type {Map<string, HTMLButtonElement>} */
   const windowButtons = new Map();
@@ -224,6 +248,10 @@ export function createCustomizePanel({
       fallbackSrc: preset.image,
       placeholderBg: `linear-gradient(180deg, ${preset.skyStops[0]}, ${preset.skyStops[1]}, ${preset.skyStops[2]})`,
       onClick: () => {
+        if (!isUnlocked('window', preset.id, unlockState)) {
+          onLockedSelect?.('window', preset);
+          return;
+        }
         current = { ...current, windowTheme: preset.id };
         syncSelections();
         onSelectWindow?.(preset.id);
@@ -250,6 +278,10 @@ export function createCustomizePanel({
       src: `/assets/env/thumbs/lamp_${preset.id}.jpg`,
       placeholderBg: '#ece4d7',
       onClick: () => {
+        if (!isUnlocked('lamp', preset.id, unlockState)) {
+          onLockedSelect?.('lamp', preset);
+          return;
+        }
         current = { ...current, lampStyle: preset.id };
         syncSelections();
         onSelectLamp?.(preset.id);
@@ -276,6 +308,10 @@ export function createCustomizePanel({
       src: `/assets/env/thumbs/plant_${preset.id}.jpg`,
       placeholderBg: '#e8ebe3',
       onClick: () => {
+        if (!isUnlocked('plant', preset.id, unlockState)) {
+          onLockedSelect?.('plant', preset);
+          return;
+        }
         current = { ...current, plantStyle: preset.id };
         syncSelections();
         onSelectPlant?.(preset.id);
@@ -318,22 +354,54 @@ export function createCustomizePanel({
     body.scrollTop = 0;
   }
 
+  function applyCardState(category, preset, btn, selected) {
+    const locked = !isUnlocked(category, preset.id, unlockState);
+    btn.classList.toggle('is-locked', locked);
+    btn.classList.toggle('is-selected', !locked && selected);
+    btn.setAttribute('aria-pressed', String(!locked && selected));
+    btn.setAttribute('aria-disabled', String(locked));
+
+    const lockIcon = /** @type {HTMLElement | null} */ (btn.querySelector('.mj-cust-lock-icon'));
+    const lockPill = /** @type {HTMLElement | null} */ (btn.querySelector('.mj-cust-lock-pill'));
+    if (lockIcon) lockIcon.hidden = !locked;
+
+    if (locked) {
+      const req = getRequirementLabel(category, preset.id);
+      if (lockPill) {
+        lockPill.textContent = req;
+        lockPill.hidden = !req;
+      }
+      const hint = getUnlockHint(category, preset.id, unlockState);
+      btn.setAttribute('aria-label', hint ? `${preset.label}. Locked. ${hint}` : `${preset.label}. Locked`);
+      btn.title = hint || `${preset.label} (Locked)`;
+    } else {
+      if (lockPill) {
+        lockPill.textContent = '';
+        lockPill.hidden = true;
+      }
+      btn.setAttribute('aria-label', preset.label);
+      btn.title = preset.ambientMood || preset.label;
+    }
+  }
+
   function syncSelections() {
-    for (const [id, btn] of windowButtons) {
-      const selected = id === current.windowTheme;
-      btn.classList.toggle('is-selected', selected);
-      btn.setAttribute('aria-pressed', String(selected));
+    for (const preset of WINDOW_PRESETS) {
+      const btn = windowButtons.get(preset.id);
+      if (btn) applyCardState('window', preset, btn, preset.id === current.windowTheme);
     }
-    for (const [id, btn] of lampButtons) {
-      const selected = id === current.lampStyle;
-      btn.classList.toggle('is-selected', selected);
-      btn.setAttribute('aria-pressed', String(selected));
+    for (const preset of LAMP_PRESETS) {
+      const btn = lampButtons.get(preset.id);
+      if (btn) applyCardState('lamp', preset, btn, preset.id === current.lampStyle);
     }
-    for (const [id, btn] of plantButtons) {
-      const selected = id === current.plantStyle;
-      btn.classList.toggle('is-selected', selected);
-      btn.setAttribute('aria-pressed', String(selected));
+    for (const preset of PLANT_PRESETS) {
+      const btn = plantButtons.get(preset.id);
+      if (btn) applyCardState('plant', preset, btn, preset.id === current.plantStyle);
     }
+  }
+
+  function setUnlocks(nextState) {
+    unlockState = nextState ?? null;
+    syncSelections();
   }
 
   function setValues(currentSettings) {
@@ -341,9 +409,12 @@ export function createCustomizePanel({
     syncSelections();
   }
 
-  function open(currentSettings) {
+  function open(currentSettings, nextUnlockState) {
     if (currentSettings) {
       current = normalizeRoomSettings(currentSettings);
+    }
+    if (nextUnlockState !== undefined) {
+      unlockState = nextUnlockState ?? null;
     }
     syncSelections();
     setActiveTab(activeTab);
@@ -399,6 +470,7 @@ export function createCustomizePanel({
     close,
     isOpen: () => isOpen,
     setValues,
+    setUnlocks,
     dispose,
   };
 }

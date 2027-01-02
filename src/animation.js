@@ -18,11 +18,14 @@ import {
   getPlantPreset,
   normalizeRoomSettings,
 } from './core/roomPresets.js';
-
-function prefersReducedMotion() {
-  return typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
+import { prefersReducedMotion } from './core/motion.js';
+import {
+  formatUnlockToast,
+  getUnlockHint,
+  getUnlockedIdSets,
+  isUnlocked,
+  validateRoomSelection,
+} from './core/unlocks.js';
 
 function playHaptic() {
   import('./native/features.js').then((f) => f.hapticLightTap?.()).catch(() => {});
@@ -144,7 +147,7 @@ function createDustMotes(scene) {
   function setQuality(level) {
     const n = level === 'low' ? 16 : (level === 'med' ? 32 : Math.min(count, 48));
     geo.setDrawRange(0, n);
-    mat.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, level === 'low' ? 1.0 : (level === 'med' ? 1.5 : 2.5));
+    mat.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, level === 'low' ? 1.0 : (level === 'med' ? 1.5 : 2.0));
   }
 
   function setTint(hex, opacity) {
@@ -219,7 +222,9 @@ const SCENE_MAX_X = 2.65;
 export function createAnimationSystem(ctx) {
   const { scene, camera, bus, jar, notes, journal, environment, lighting, root, canvas, flags, onShadowDirty } = ctx;
   const saveRoomSetting = typeof ctx.saveRoomSetting === 'function' ? ctx.saveRoomSetting : () => {};
+  const getQuality = typeof ctx.getQuality === 'function' ? ctx.getQuality : () => (flags?.tier || 'high');
   const currentRoomSettings = normalizeRoomSettings(ctx.initialRoom ?? ROOM_DEFAULTS);
+  let unlockState = ctx.initialUnlockState ?? { stats: { writtenNotes: 0, returnedNotes: 0 }, unlockedIds: [] };
   const sound = createSound();
   const dust = createDustMotes(scene);
   const initialWindowPreset = getWindowPreset(currentRoomSettings.windowTheme);
@@ -562,34 +567,71 @@ export function createAnimationSystem(ctx) {
     });
   }
 
-  function applyWindowTheme(id, { persist = true } = {}) {
-    const preset = environment.setWindowTheme(id);
-    lighting.applyWindowPreset(preset);
-    dust.setTint(preset.dustTint, preset.dustOpacity);
-    currentRoomSettings.windowTheme = preset.id;
+  function applyWindowTheme(id, { persist = true, force = false } = {}) {
+    const preset = getWindowPreset(id);
+    if (!force && !isUnlocked('window', preset.id, unlockState)) {
+      return currentRoomSettings.windowTheme;
+    }
+    const applied = environment.setWindowTheme(preset.id);
+    lighting.applyWindowPreset(applied);
+    dust.setTint(applied.dustTint, applied.dustOpacity);
+    currentRoomSettings.windowTheme = applied.id;
     customize?.setValues?.(currentRoomSettings);
-    if (persist) saveRoomSetting('windowTheme', preset.id);
+    if (persist) saveRoomSetting('windowTheme', applied.id);
     onShadowDirty?.();
-    return preset.id;
+    return applied.id;
   }
 
-  function applyLampStyle(id, { persist = true } = {}) {
-    const cfg = environment.setLampStyle(id);
+  function applyLampStyle(id, { persist = true, force = false } = {}) {
+    const preset = getLampPreset(id);
+    if (!force && !isUnlocked('lamp', preset.id, unlockState)) {
+      return currentRoomSettings.lampStyle;
+    }
+    const cfg = environment.setLampStyle(preset.id);
     if (cfg) lighting.applyLampConfig(cfg);
-    currentRoomSettings.lampStyle = cfg?.id ?? getLampPreset(id).id;
+    currentRoomSettings.lampStyle = cfg?.id ?? preset.id;
     customize?.setValues?.(currentRoomSettings);
     if (persist) saveRoomSetting('lampStyle', currentRoomSettings.lampStyle);
     onShadowDirty?.();
     return currentRoomSettings.lampStyle;
   }
 
-  function applyPlantStyle(id, { persist = true } = {}) {
-    const plantId = environment.setPlantStyle(id);
-    currentRoomSettings.plantStyle = plantId ?? getPlantPreset(id).id;
+  function applyPlantStyle(id, { persist = true, force = false } = {}) {
+    const preset = getPlantPreset(id);
+    if (!force && !isUnlocked('plant', preset.id, unlockState)) {
+      return currentRoomSettings.plantStyle;
+    }
+    const plantId = environment.setPlantStyle(preset.id);
+    currentRoomSettings.plantStyle = plantId ?? preset.id;
     customize?.setValues?.(currentRoomSettings);
     if (persist) saveRoomSetting('plantStyle', currentRoomSettings.plantStyle);
     onShadowDirty?.();
     return currentRoomSettings.plantStyle;
+  }
+
+  function applyUnlockUpdate(nextState, { toast = false } = {}) {
+    if (!nextState) return;
+    unlockState = {
+      stats: nextState.stats ?? unlockState.stats,
+      unlockedIds: Array.isArray(nextState.unlockedIds) ? nextState.unlockedIds : unlockState.unlockedIds,
+    };
+    customize?.setUnlocks?.(unlockState);
+    const validated = validateRoomSelection(currentRoomSettings, unlockState);
+    if (validated.changed) {
+      if (validated.windowTheme !== currentRoomSettings.windowTheme) {
+        applyWindowTheme(validated.windowTheme, { persist: !isDemoMode, force: true });
+      }
+      if (validated.lampStyle !== currentRoomSettings.lampStyle) {
+        applyLampStyle(validated.lampStyle, { persist: !isDemoMode, force: true });
+      }
+      if (validated.plantStyle !== currentRoomSettings.plantStyle) {
+        applyPlantStyle(validated.plantStyle, { persist: !isDemoMode, force: true });
+      }
+    }
+    if (toast && Array.isArray(nextState.newlyUnlocked) && nextState.newlyUnlocked.length > 0) {
+      const msg = formatUnlockToast(nextState.newlyUnlocked);
+      if (msg) hud.toast(msg);
+    }
   }
 
   async function openCupboard() {
@@ -696,9 +738,22 @@ export function createAnimationSystem(ctx) {
 
   const customize = createCustomizePanel({
     root,
+    unlockState,
     onSelectWindow: (id) => { applyWindowTheme(id); },
     onSelectLamp: (id) => { applyLampStyle(id); },
     onSelectPlant: (id) => { applyPlantStyle(id); },
+    onLockedSelect: (category, preset) => {
+      const hint = getUnlockHint(category, preset.id, unlockState);
+      if (hint) hud.toast(hint);
+    },
+    onOpenChange: (open) => {
+      if (!open) return;
+      customize.setUnlocks?.(unlockState);
+      environment.prewarmVariants?.({
+        allowedIds: getUnlockedIdSets(unlockState),
+        tier: getQuality(),
+      });
+    },
   });
 
   const hud = createHud({
@@ -736,7 +791,7 @@ export function createAnimationSystem(ctx) {
     onCustomize: () => {
       if (inSequence || !sm.is(STATES.IDLE)) return;
       if (calendar.isOpen()) calendar.close();
-      customize.open(currentRoomSettings);
+      customize.open(currentRoomSettings, unlockState);
     },
     onReturnCurrentYear: () => {
       if (inSequence || !sm.is(STATES.IDLE)) return;
@@ -769,7 +824,6 @@ export function createAnimationSystem(ctx) {
             duplicateStrategy = await new Promise((resolve) => {
               const backdrop = document.createElement('div');
               backdrop.className = 'mj-duplicate-modal';
-              backdrop.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(28,22,16,0.42);backdrop-filter:blur(4px);z-index:1200;opacity:1;pointer-events:auto;';
               const card = document.createElement('div');
               card.style.cssText = 'background:#fbf6ec;color:#2e241b;border-radius:18px;padding:22px 24px;max-width:380px;width:90%;box-shadow:0 18px 48px rgba(0,0,0,0.22);font-family:inherit;';
               const title = document.createElement('h3');
@@ -808,6 +862,11 @@ export function createAnimationSystem(ctx) {
           const allMeta = await refreshMeta();
           const yearEntries = await getEntriesForYear(activeYear, allMeta);
           notes.restore(yearEntries);
+          if (!isDemoMode && typeof journal.syncUnlocks === 'function') {
+            const sealedTotal = allMeta.filter((e) => e.sealedAt !== null).length;
+            const hadStats = Boolean(parsed?.stats);
+            applyUnlockUpdate(await journal.syncUnlocks(sealedTotal, { floorWritten: !hadStats }), { toast: false });
+          }
           syncHud();
           hud.toast(`Added ${res?.added ?? 0}, replaced ${res?.replaced ?? 0}, skipped ${res?.skipped ?? 0}`);
         } else {
@@ -815,6 +874,10 @@ export function createAnimationSystem(ctx) {
           const allMeta = await refreshMeta();
           const yearEntries = await getEntriesForYear(activeYear, allMeta);
           notes.restore(yearEntries);
+          if (!isDemoMode && typeof journal.syncUnlocks === 'function') {
+            const sealedTotal = allMeta.filter((e) => e.sealedAt !== null).length;
+            applyUnlockUpdate(await journal.syncUnlocks(sealedTotal, { floorWritten: true }), { toast: false });
+          }
           syncHud();
           hud.toast(`Restored ${res?.importedCount ?? yearEntries.length} notes`);
         }
@@ -1343,6 +1406,15 @@ export function createAnimationSystem(ctx) {
       panVelocityX = 0;
       await syncIdleSheetVisibility();
       syncHud();
+      if (!isDemoMode && typeof journal.consumePendingUnlocks === 'function') {
+        try {
+          const newlyUnlocked = journal.consumePendingUnlocks();
+          const nextState = typeof journal.getUnlockState === 'function' ? await journal.getUnlockState() : null;
+          applyUnlockUpdate({ ...(nextState ?? unlockState), newlyUnlocked }, { toast: true });
+        } catch {
+          // ignore unlock UI refresh errors after successful seal
+        }
+      }
     } finally {
       inSequence = false;
     }
@@ -1483,6 +1555,13 @@ export function createAnimationSystem(ctx) {
       panTargetX = 0;
       panVelocityX = 0;
       syncHud();
+      if (!isDemoMode && typeof journal.recordReturn === 'function') {
+        try {
+          applyUnlockUpdate(await journal.recordReturn(), { toast: true });
+        } catch {
+          // ignore unlock counter errors after returning note
+        }
+      }
     } finally {
       inSequence = false;
     }
@@ -1854,7 +1933,7 @@ export function createAnimationSystem(ctx) {
     Math.abs(panTargetX - panX) > 0.002 ||
     Boolean(environment.cupboard?.isTransitioning?.()) ||
     Boolean(environment.isTransitioning?.()) ||
-    (cupboardViewOpen && performance.now() < cupboardCoastUntil) ||
+    (cupboardViewOpen && !prefersReducedMotion() && performance.now() < cupboardCoastUntil) ||
     Boolean(jar.isWobbling?.()) ||
     notes.isActive?.() ||
     sm.isTransitioning?.() ||
@@ -1889,16 +1968,16 @@ export function createAnimationSystem(ctx) {
     },
     getMatchedSheetPose,
     getBasePose: () => basePose,
-    setWindowTheme: (id) => applyWindowTheme(id),
-    setLampStyle: (id) => applyLampStyle(id),
-    setPlantStyle: (id) => applyPlantStyle(id),
+    setWindowTheme: (id, opts) => applyWindowTheme(id, opts),
+    setLampStyle: (id, opts) => applyLampStyle(id, opts),
+    setPlantStyle: (id, opts) => applyPlantStyle(id, opts),
     openCupboard,
     closeCupboard,
     selectYear: (year) => selectYearFromCupboard(year),
     getActiveYear: () => activeYear,
     getYears: () => yearsList.map((y) => ({ ...y })),
     getRoomSettings: () => ({ ...currentRoomSettings }),
-    async start() {
+    async start(preloadedMeta = null) {
       await journal.init?.();
       await jar.tagReadyPromise;
 
@@ -1909,9 +1988,13 @@ export function createAnimationSystem(ctx) {
         applyYearsList(computeYearsFromList(demoEntries));
         notes.restore(filterSealedByYear(demoEntries, activeYear));
       } else {
-        const allMeta = await journal.listEntryMeta();
+        const allMeta = Array.isArray(preloadedMeta) ? preloadedMeta : await journal.listEntryMeta();
         applyMetaSnapshot(allMeta);
         notes.restore(filterSealedByYear(allMeta, activeYear));
+        if (!ctx.initialUnlockState && typeof journal.syncUnlocks === 'function') {
+          const sealedTotal = allMeta.filter((e) => e.sealedAt !== null).length;
+          applyUnlockUpdate(await journal.syncUnlocks(sealedTotal), { toast: false });
+        }
       }
 
       await syncIdleSheetVisibility();

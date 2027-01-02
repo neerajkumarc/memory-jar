@@ -93,7 +93,11 @@ async function runUnitTests() {
   const sampleSettings = { 'memory-jar:muted': 'true', 'memory-jar:quality': 'low' };
 
   await test('v2 .zip round-trip preserves all fields, z order, style, rest, settings, and uses images/ folder', async () => {
-    const zipBytes = await buildBackupZip(sampleEntries, sampleSettings);
+    const sampleProgress = {
+      stats: { writtenNotes: 5, returnedNotes: 3 },
+      unlockedIds: ['window:rainy_twilight', 'window:cherry_blossom', 'lamp:cloche'],
+    };
+    const zipBytes = await buildBackupZip(sampleEntries, sampleSettings, sampleProgress);
     const files = unzipSync(zipBytes);
     assert.ok(files['data.json'], 'zip must contain data.json');
     const json = JSON.parse(strFromU8(files['data.json']));
@@ -101,6 +105,8 @@ async function runUnitTests() {
     assert.equal(json.anchor, ANCHOR);
     assert.equal(json.coordinateSpace, COORDINATE_SPACE);
     assert.ok(Math.abs(json.pageAspect - PAGE_ASPECT) < 1e-6);
+    assert.deepEqual(json.stats, sampleProgress.stats);
+    assert.deepEqual(json.unlockedIds, sampleProgress.unlockedIds);
     assert.ok(!strFromU8(files['data.json']).includes('data:image/'), 'v2 data.json must not inline base64 images');
     const imageKeys = Object.keys(files).filter((k) => k.startsWith('images/'));
     assert.equal(imageKeys.length, 3, 'zip must contain 3 image files in images/');
@@ -108,6 +114,8 @@ async function runUnitTests() {
     const parsed = await parseAndValidateBackup(zipBytes);
     assert.equal(parsed.schemaVersion, 2);
     assert.deepEqual(parsed.settings, sampleSettings);
+    assert.deepEqual(parsed.stats, sampleProgress.stats);
+    assert.deepEqual(parsed.unlockedIds, sampleProgress.unlockedIds);
     assert.equal(parsed.entries.length, 1);
     const e = parsed.entries[0];
     assert.equal(e.id, 'entry-1');
@@ -127,6 +135,14 @@ async function runUnitTests() {
     assert.equal(e.photos[0].mime, 'image/jpeg');
     const b0 = new Uint8Array(await e.photos[0].blob.arrayBuffer());
     assert.deepEqual(b0, makeFakeJpeg(1));
+  });
+
+  await test('older v2 .zip without stats/unlockedIds parses cleanly as null', async () => {
+    const zipOld = await buildBackupZip(sampleEntries, sampleSettings);
+    const parsedOld = await parseAndValidateBackup(zipOld);
+    assert.equal(parsedOld.schemaVersion, 2);
+    assert.equal(parsedOld.stats, null);
+    assert.equal(parsedOld.unlockedIds, null);
   });
 
   await test('room settings round-trip in v2 .zip and invalid IDs fall back to defaults', async () => {

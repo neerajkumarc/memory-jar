@@ -4,6 +4,12 @@ import { mulberry32 } from '../core/math.js';
 import { DB_NAME, SEED_DB_NAME } from './db.js';
 import { getStorage } from './storage.js';
 import { cloneEntry, parseAndValidateBackup } from './backup.js';
+import {
+  UNLOCK_PROGRESS_META_KEY,
+  normalizeUnlockProgress,
+  computeUnlockedIds,
+  diffNewlyUnlocked,
+} from '../core/unlocks.js';
 
 /** @typedef {import('../core/contracts.js').Entry} Entry */
 /** @typedef {import('../core/contracts.js').Rest} Rest */
@@ -237,6 +243,8 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
   const storage = getStorage({ dbName });
   /** @type {Promise<any> | null} */
   let initPromise = null;
+  /** @type {string[]} */
+  let pendingUnlocks = [];
 
   function currentTodayKey() {
     return resolveTodayKey(dateKey);
@@ -458,6 +466,36 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
 
     const sealed = cloneEntry({ ...existing, sealedAt: Date.now() });
     await storage.save(sealed);
+
+    const rawProgress = await storage.getMeta(UNLOCK_PROGRESS_META_KEY);
+    const normProgress = normalizeUnlockProgress(rawProgress);
+    const baselineUnlocked = normProgress.initialized
+      ? normProgress.unlockedIds
+      : computeUnlockedIds({ stats: { writtenNotes: 0, returnedNotes: 0 }, unlockedIds: normProgress.unlockedIds });
+    let writtenNotes = normProgress.stats.writtenNotes + 1;
+    if (!normProgress.initialized) {
+      const metaRows = await storage.listEntryMeta();
+      writtenNotes = Math.max(
+        normProgress.stats.writtenNotes,
+        metaRows.filter((e) => e.sealedAt !== null).length,
+      );
+    }
+    const nextStats = {
+      writtenNotes,
+      returnedNotes: normProgress.stats.returnedNotes,
+    };
+    const nextUnlocked = computeUnlockedIds({
+      stats: nextStats,
+      unlockedIds: normProgress.unlockedIds,
+    });
+    const newlyUnlocked = diffNewlyUnlocked(baselineUnlocked, nextUnlocked);
+    await storage.setMeta(UNLOCK_PROGRESS_META_KEY, {
+      stats: nextStats,
+      unlockedIds: nextUnlocked,
+    });
+    if (newlyUnlocked.length > 0) {
+      pendingUnlocks = [...new Set([...pendingUnlocks, ...newlyUnlocked])];
+    }
 
     const persistMeta = await storage.getMeta('storagePersistRequested');
     if (!persistMeta) {
@@ -751,13 +789,129 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
   }
 
   /**
+   * Read the current monotonic unlock progress without writing.
+   * @returns {Promise<{ stats: { writtenNotes: number, returnedNotes: number }, unlockedIds: string[], initialized: boolean }>}
+   */
+  async function getUnlockState() {
+    await init();
+    const raw = await storage.getMeta(UNLOCK_PROGRESS_META_KEY);
+    const norm = normalizeUnlockProgress(raw);
+    return {
+      stats: norm.stats,
+      unlockedIds: computeUnlockedIds(norm),
+      initialized: norm.initialized,
+    };
+  }
+
+  /**
+   * Initialize (one-time backfill when uninitialized), optionally floor `writtenNotes`
+   * against the current sealed count (e.g. after importing an older backup without stats),
+   * recompute eligible unlocked IDs monotonically, and persist when changed.
+   *
+   * @param {number | null} [sealedCount]
+   * @param {{ floorWritten?: boolean }} [opts]
+   * @returns {Promise<{ stats: { writtenNotes: number, returnedNotes: number }, unlockedIds: string[], newlyUnlocked: string[] }>}
+   */
+  async function syncUnlocks(sealedCount = null, { floorWritten = false } = {}) {
+    await init();
+    const raw = await storage.getMeta(UNLOCK_PROGRESS_META_KEY);
+    const norm = normalizeUnlockProgress(raw);
+    const baselineUnlocked = norm.initialized
+      ? norm.unlockedIds
+      : computeUnlockedIds({ stats: { writtenNotes: 0, returnedNotes: 0 }, unlockedIds: norm.unlockedIds });
+    let writtenNotes = norm.stats.writtenNotes;
+    const needsFloor = !norm.initialized || floorWritten;
+
+    if (needsFloor) {
+      let count = sealedCount;
+      if (count === null || count === undefined || !Number.isFinite(Number(count))) {
+        const all = await storage.listEntryMeta();
+        count = all.filter((e) => e.sealedAt !== null).length;
+      }
+      writtenNotes = Math.max(writtenNotes, Math.max(0, Math.floor(Number(count))));
+    }
+
+    const nextStats = {
+      writtenNotes,
+      returnedNotes: norm.stats.returnedNotes,
+    };
+    const nextUnlocked = computeUnlockedIds({
+      stats: nextStats,
+      unlockedIds: norm.unlockedIds,
+    });
+    const newlyUnlocked = diffNewlyUnlocked(baselineUnlocked, nextUnlocked);
+    const changed = !norm.initialized
+      || writtenNotes !== norm.stats.writtenNotes
+      || newlyUnlocked.length > 0;
+
+    if (changed) {
+      await storage.setMeta(UNLOCK_PROGRESS_META_KEY, {
+        stats: nextStats,
+        unlockedIds: nextUnlocked,
+      });
+    }
+
+    return { stats: nextStats, unlockedIds: nextUnlocked, newlyUnlocked };
+  }
+
+  /**
+   * Increment lifetime `returnedNotes` after returning a sealed memory to the jar.
+   * @returns {Promise<{ stats: { writtenNotes: number, returnedNotes: number }, unlockedIds: string[], newlyUnlocked: string[] }>}
+   */
+  async function recordReturn() {
+    await init();
+    const raw = await storage.getMeta(UNLOCK_PROGRESS_META_KEY);
+    const norm = normalizeUnlockProgress(raw);
+    const baselineUnlocked = norm.initialized
+      ? norm.unlockedIds
+      : computeUnlockedIds({ stats: { writtenNotes: 0, returnedNotes: 0 }, unlockedIds: norm.unlockedIds });
+    let writtenNotes = norm.stats.writtenNotes;
+    if (!norm.initialized) {
+      const all = await storage.listEntryMeta();
+      writtenNotes = Math.max(writtenNotes, all.filter((e) => e.sealedAt !== null).length);
+    }
+
+    const nextStats = {
+      writtenNotes,
+      returnedNotes: norm.stats.returnedNotes + 1,
+    };
+    const nextUnlocked = computeUnlockedIds({
+      stats: nextStats,
+      unlockedIds: norm.unlockedIds,
+    });
+    const newlyUnlocked = diffNewlyUnlocked(baselineUnlocked, nextUnlocked);
+
+    await storage.setMeta(UNLOCK_PROGRESS_META_KEY, {
+      stats: nextStats,
+      unlockedIds: nextUnlocked,
+    });
+
+    return { stats: nextStats, unlockedIds: nextUnlocked, newlyUnlocked };
+  }
+
+  /**
+   * Return and clear canonical IDs newly unlocked by `seal()` since last check.
+   * @returns {string[]}
+   */
+  function consumePendingUnlocks() {
+    if (pendingUnlocks.length === 0) return [];
+    const out = pendingUnlocks;
+    pendingUnlocks = [];
+    return out;
+  }
+
+  /**
    * Write a validated backup via the active storage backend.
    * @param {any} parsed
    * @param {{ duplicateStrategy?: 'skip' | 'replace', applySettings?: boolean }} [options]
    */
   async function commitImportedBackup(parsed, { duplicateStrategy = 'replace', applySettings = true } = {}) {
     await init();
-    return storage.import(parsed, { duplicateStrategy, applySettings });
+    const res = await storage.import(parsed, { duplicateStrategy, applySettings });
+    return {
+      ...res,
+      hadStats: Boolean(parsed?.stats && typeof parsed.stats === 'object'),
+    };
   }
 
   /**
@@ -788,6 +942,7 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
   function dispose() {
     storage.dispose();
     initPromise = null;
+    pendingUnlocks = [];
   }
 
   return {
@@ -807,6 +962,10 @@ export function createJournal({ dateKey = null, seed = null, seedYears = null, b
     pickRandom,
     discard,
     forget,
+    getUnlockState,
+    syncUnlocks,
+    recordReturn,
+    consumePendingUnlocks,
     listEntryMeta,
     getEntry,
     getSealedEntriesMeta,

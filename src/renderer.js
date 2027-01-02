@@ -20,8 +20,8 @@ export function createRenderer(canvas) {
   });
 
   const maxAnisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy?.() ?? 4);
-  // High-quality rendering (+30% further over prior bump: sharper DPR, glass refraction, anisotropy)
-  const capDpr = isMobile ? 2.5 : 2.9;
+  // Cap DPR at 2.0 across desktop & mobile to eliminate wasteful over-sampling
+  const capDpr = 2.0;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, capDpr));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
 
@@ -36,17 +36,17 @@ export function createRenderer(canvas) {
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
 
-  // Near-native transmission scale for ultra-crisp refraction through the glass jar
-  renderer.transmissionResolutionScale = isMobile ? 0.88 : 1.0;
+  // Crisp refraction through the glass jar without wasting full-screen fill rate
+  renderer.transmissionResolutionScale = isMobile ? 0.70 : 0.85;
 
   let activeLevel = 'high';
   let dynamicScale = 1.0;
 
-  function applyPixelRatio() {
+  function applyPixelRatio(w = window.innerWidth, h = window.innerHeight) {
     const dpr = window.devicePixelRatio || 1;
-    const cap = activeLevel === 'low' ? 1.0 : (activeLevel === 'med' ? 1.5 : (isMobile ? 2.5 : 2.9));
-    renderer.setPixelRatio(Math.max(0.85, Math.min(dpr, cap) * dynamicScale));
-    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    const cap = activeLevel === 'low' ? 1.0 : (activeLevel === 'med' ? 1.5 : 2.0);
+    renderer.setPixelRatio(Math.max(0.65, Math.min(dpr, cap) * dynamicScale));
+    renderer.setSize(w, h, false);
   }
 
   /** @param {QualityLevel} level */
@@ -56,9 +56,9 @@ export function createRenderer(canvas) {
     if (level === 'low') {
       renderer.transmissionResolutionScale = 0.5;
     } else if (level === 'med') {
-      renderer.transmissionResolutionScale = 0.95;
+      renderer.transmissionResolutionScale = 0.65;
     } else {
-      renderer.transmissionResolutionScale = isMobile ? 0.88 : 1.0;
+      renderer.transmissionResolutionScale = isMobile ? 0.70 : 0.85;
     }
     applyPixelRatio();
     renderer.shadowMap.needsUpdate = true;
@@ -66,7 +66,7 @@ export function createRenderer(canvas) {
 
   /** @param {number} scale */
   function setDynamicScale(scale) {
-    const clamped = Math.max(0.85, Math.min(1.0, scale));
+    const clamped = Math.max(0.65, Math.min(1.0, scale));
     if (Math.abs(clamped - dynamicScale) < 0.02) return false;
     dynamicScale = clamped;
     applyPixelRatio();
@@ -93,7 +93,7 @@ export function createRenderer(canvas) {
   }
 
   function resize(w = window.innerWidth, h = window.innerHeight) {
-    renderer.setSize(w, h, false);
+    applyPixelRatio(w, h);
   }
 
   function render(scene, camera) {

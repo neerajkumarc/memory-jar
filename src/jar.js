@@ -350,16 +350,16 @@ async function createKraftTagCanvas(year) {
   try {
     await document.fonts?.ready;
     await Promise.allSettled([
-      document.fonts.load('500 172px "Caveat"'),
-      document.fonts.load('400 172px "Caveat"'),
-      document.fonts.load('400 218px "Caveat"'),
+      document.fonts.load('500 86px "Caveat"'),
+      document.fonts.load('400 86px "Caveat"'),
+      document.fonts.load('400 109px "Caveat"'),
     ]);
   } catch {
     // proceed if fonts unavailable
   }
 
-  const w = 1024;
-  const h = 1344;
+  const w = 512;
+  const h = 672;
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -384,13 +384,13 @@ async function createKraftTagCanvas(year) {
   }
   ctx.putImageData(img, 0, 0);
 
-  for (let i = 0; i < 420; i++) {
+  for (let i = 0; i < 240; i++) {
     const fx = rng() * w;
     const fy = rng() * h;
-    const len = 4 + rng() * 14;
+    const len = 2 + rng() * 7;
     const ang = rng() * Math.PI * 2;
     ctx.strokeStyle = rng() > 0.5 ? 'rgba(130, 102, 72, 0.14)' : 'rgba(255, 248, 234, 0.18)';
-    ctx.lineWidth = 1.2 + rng() * 1.4;
+    ctx.lineWidth = 0.6 + rng() * 0.7;
     ctx.beginPath();
     ctx.moveTo(fx, fy);
     ctx.lineTo(fx + Math.cos(ang) * len, fy + Math.sin(ang) * len);
@@ -399,7 +399,7 @@ async function createKraftTagCanvas(year) {
 
   // Slight edge darkening around tag perimeter
   ctx.strokeStyle = 'rgba(116, 88, 60, 0.18)';
-  ctx.lineWidth = 22;
+  ctx.lineWidth = 11;
   ctx.strokeRect(0, 0, w, h);
 
   // Soft espresso-sepia cursive text matching the note handwriting font ("Caveat")
@@ -411,19 +411,19 @@ async function createKraftTagCanvas(year) {
   const yearLabel = String(year ?? '').trim();
   if (yearLabel) {
     ctx.globalAlpha = 0.88;
-    ctx.font = '500 172px "Caveat", cursive';
+    ctx.font = '500 86px "Caveat", cursive';
     ctx.fillText(yearLabel, w * 0.5, h * 0.415, w * 0.68);
     ctx.globalAlpha = 1.0;
   }
 
   // "Memories"
-  ctx.font = '400 218px "Caveat", cursive';
+  ctx.font = '400 109px "Caveat", cursive';
   ctx.fillText('Memories', w * 0.5, yearLabel ? h * 0.56 : h * 0.52, w * 0.78);
 
   // Slightly arched hand-drawn underline
   const underY = yearLabel ? 0.685 : 0.65;
   ctx.strokeStyle = '#2a211a';
-  ctx.lineWidth = 10;
+  ctx.lineWidth = 5;
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.moveTo(w * 0.22, h * underY);
@@ -444,9 +444,11 @@ async function createKraftTagCanvas(year) {
  * - Spring-damped pendulum sway & wobble impulse response
  *
  * @param {THREE.LoadingManager} [loadingManager]
- * @param {{ year?: number, sillRestPos?: THREE.Vector3 }} [opts]
+ * @param {{ year?: number, sillRestPos?: THREE.Vector3, maxAnisotropy?: number }} [opts]
  */
 export function createJar(loadingManager, opts = {}) {
+  const maxTagAnisotropy = Math.min(4, Math.max(1, opts.maxAnisotropy ?? 4));
+  let tagAnisotropy = maxTagAnisotropy;
   const group = new THREE.Group();
   group.name = 'memory-jar';
 
@@ -822,7 +824,7 @@ export function createJar(loadingManager, opts = {}) {
     if (seq !== tagRenderSeq) return;
     const nextTex = new THREE.CanvasTexture(canvas);
     nextTex.colorSpace = THREE.SRGBColorSpace;
-    nextTex.anisotropy = 8;
+    nextTex.anisotropy = tagAnisotropy;
     nextTex.needsUpdate = true;
     const prev = tagTexture;
     tagTexture = nextTex;
@@ -944,6 +946,11 @@ export function createJar(loadingManager, opts = {}) {
 
   function setQuality(level) {
     const low = level === 'low';
+    tagAnisotropy = low ? 1 : maxTagAnisotropy;
+    if (tagTexture && tagTexture.anisotropy !== tagAnisotropy) {
+      tagTexture.anisotropy = tagAnisotropy;
+      tagTexture.needsUpdate = true;
+    }
     bodyLod.autoUpdate = false;
     threadLod.autoUpdate = false;
     bodyHigh.visible = !low;

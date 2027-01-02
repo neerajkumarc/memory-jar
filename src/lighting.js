@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { prefersReducedMotion } from './core/motion.js';
 
 // PMREM cubemap resolution is identical between 1K & 2K HDRI, so 1K loads 4x faster & saves RAM!
 const HDR_URL = '/assets/hdri/lebombo_1k.hdr';
@@ -100,8 +101,12 @@ function smoothFlicker(t) {
  * @param {THREE.Scene} scene
  * @param {THREE.WebGLRenderer} renderer
  * @param {THREE.LoadingManager} [loadingManager]
+ * @param {{ initialQuality?: 'low'|'med'|'high' } | 'low'|'med'|'high'} [opts]
  */
-export async function createLighting(scene, renderer, loadingManager) {
+export async function createLighting(scene, renderer, loadingManager, opts = {}) {
+  let activeQuality = typeof opts === 'string' ? opts : (opts?.initialQuality || 'high');
+  const shadowSizeFor = (level) => (level === 'low' ? 512 : 1024);
+
   /** @type {THREE.WebGLRenderTarget | null} */
   let envRT = null;
   let environment = null;
@@ -129,13 +134,14 @@ export async function createLighting(scene, renderer, loadingManager) {
 
   scene.background = new THREE.Color(0xdcd1c4);
 
-  // 1) Key light: low golden-hour sun streaming from back-left through the window (1024 crisp static shadow map)
+  // 1) Key light: low golden-hour sun streaming from back-left through the window (allocated once for active tier)
   const keyLight = new THREE.DirectionalLight(0xffbe7a, 2.80);
   keyLight.name = 'goldenHourKey';
   keyLight.position.set(-4.8, 2.85, -2.6);
   keyLight.target.position.set(0.35, 0.35, 0.25);
   keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(1024, 1024);
+  const initShadowSize = shadowSizeFor(activeQuality);
+  keyLight.shadow.mapSize.set(initShadowSize, initShadowSize);
   keyLight.shadow.camera.near = 1.0;
   keyLight.shadow.camera.far = 14.0;
   keyLight.shadow.camera.left = -3.8;
@@ -226,7 +232,7 @@ export async function createLighting(scene, renderer, loadingManager) {
   lanternGlowSprite.name = 'lanternGlowSprite';
   lanternGlowSprite.position.copy(lanternBasePos);
   lanternGlowSprite.scale.set(0.95, 0.95, 1);
-  lanternGlowSprite.visible = false;
+  lanternGlowSprite.visible = activeQuality === 'low';
   scene.add(lanternGlowSprite);
 
   let flickerTime = 0;
@@ -252,14 +258,16 @@ export async function createLighting(scene, renderer, loadingManager) {
 
     lanternPoint.intensity = lanternPointBaseIntensity * f;
     lanternSpot.intensity = lanternSpotBaseIntensity * f;
-    lanternSpotSide.intensity = lanternSideBaseIntensity * (f === 0 ? 0 : Math.max(0, f * (0.97 + (f - lanternLevel) * 0.25)));
+    lanternSpotSide.intensity = activeQuality === 'low'
+      ? 0
+      : lanternSideBaseIntensity * (f === 0 ? 0 : Math.max(0, f * (0.97 + (f - lanternLevel) * 0.25)));
     glowMat.opacity = Math.max(0, Math.min(1, 0.58 * f));
     return f;
   }
 
   function setLanternOn(on) {
     lanternTargetOn = on ? 1 : 0;
-    if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (prefersReducedMotion()) {
       lanternLevel = lanternTargetOn;
     }
   }
@@ -347,10 +355,9 @@ export async function createLighting(scene, renderer, loadingManager) {
       lanternPointBaseIntensity = cfg.pointIntensity;
     }
 
+    // Keep latticeMap permanently bound so swapping to/from non-lattice lamps never recompiles shaders
     const useLattice = cfg.useLatticeMap === true;
     if (useLattice) {
-      lanternSpot.map = latticeMap;
-      lanternSpotSide.map = latticeMap;
       if (cfg.spotColor !== undefined) {
         lanternSpot.color.setHex(cfg.spotColor);
         lanternSpotSide.color.setHex(cfg.spotColor);
@@ -359,8 +366,6 @@ export async function createLighting(scene, renderer, loadingManager) {
       lanternSpotBaseIntensity = spotInt;
       lanternSideBaseIntensity = spotInt * LATTICE_SIDE_RATIO;
     } else {
-      lanternSpot.map = null;
-      lanternSpotSide.map = null;
       lanternSpotBaseIntensity = 0;
       lanternSideBaseIntensity = 0;
       lanternSpot.intensity = 0;
@@ -375,19 +380,21 @@ export async function createLighting(scene, renderer, loadingManager) {
     const f = lanternLevel <= 0.002 ? 0 : lanternLevel;
     lanternPoint.intensity = lanternPointBaseIntensity * f;
     lanternSpot.intensity = lanternSpotBaseIntensity * f;
-    lanternSpotSide.intensity = lanternSideBaseIntensity * f;
+    lanternSpotSide.intensity = activeQuality === 'low' ? 0 : lanternSideBaseIntensity * f;
     glowMat.opacity = Math.max(0, Math.min(1, 0.58 * f));
   }
 
   /** @param {'low'|'med'|'high'} level */
   function setQuality(level) {
-    const size = level === 'low' ? 512 : (level === 'med' ? 1024 : 2048);
+    activeQuality = level;
+    const size = shadowSizeFor(level);
     if (keyLight.shadow.mapSize.x !== size) {
       keyLight.shadow.mapSize.set(size, size);
       keyLight.shadow.map?.dispose();
       keyLight.shadow.map = null;
     }
     lanternGlowSprite.visible = level === 'low';
+    lanternSpotSide.intensity = level === 'low' ? 0 : lanternSideBaseIntensity * (lanternLevel <= 0.002 ? 0 : lanternLevel);
     lanternSpot.castShadow = false;
     renderer.shadowMap.needsUpdate = true;
   }

@@ -22,6 +22,11 @@ let paperRoughTexPromise = null;
  * @param {boolean} isSRGB
  * @returns {Promise<THREE.Texture | null>}
  */
+function getSheetAnisotropy() {
+  const tier = typeof document !== 'undefined' ? document.documentElement?.dataset?.tier : '';
+  return tier === 'low' ? 1 : 4;
+}
+
 function loadSharedPaperTexture(url, isSRGB) {
   const loader = new THREE.TextureLoader();
   return new Promise((resolve) => {
@@ -34,7 +39,7 @@ function loadSharedPaperTexture(url, isSRGB) {
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
         tex.repeat.set(PAPER_REPEAT_X, PAPER_REPEAT_Y);
-        tex.anisotropy = 4;
+        tex.anisotropy = getSheetAnisotropy();
         resolve(tex);
       },
       undefined,
@@ -79,7 +84,7 @@ export function createSheet(canvas, opts = {}) {
 
   const frontTexture = new THREE.CanvasTexture(canvas);
   frontTexture.colorSpace = THREE.SRGBColorSpace;
-  frontTexture.anisotropy = 4;
+  frontTexture.anisotropy = getSheetAnisotropy();
 
   const frontMat = new THREE.MeshPhysicalMaterial({
     map: frontTexture,

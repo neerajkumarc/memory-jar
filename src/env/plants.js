@@ -117,9 +117,10 @@ function makeCeramicTextures(maxAniso, opts) {
     footBand = null,
     crazing = false,
     baseRough = 0.82,
-    size = 512,
+    size = 256,
   } = opts;
 
+  const s = size / 512;
   const rng = mulberry32(seed);
   const col = document.createElement('canvas');
   col.width = size;
@@ -141,31 +142,32 @@ function makeCeramicTextures(maxAniso, opts) {
   rCtx.fillRect(0, 0, size, size);
 
   // Subtle horizontal wheel-thrown ceramic rings
-  for (let y = 0; y < size; y += 3) {
+  const ringStep = Math.max(2, Math.round(3 * s));
+  for (let y = 0; y < size; y += ringStep) {
     cCtx.fillStyle = rng() > 0.5
       ? `rgba(255,252,245,${ringAlpha.toFixed(3)})`
       : `rgba(110,94,76,${(ringAlpha * 0.85).toFixed(3)})`;
-    cCtx.fillRect(0, y, size, 1 + rng() * 2);
+    cCtx.fillRect(0, y, size, 1 + rng() * (2 * s));
 
     const dr = rng() > 0.5 ? 10 : -10;
     const rvr = Math.max(30, Math.min(252, rv + dr));
     rCtx.fillStyle = `rgba(${rvr},${rvr},${rvr},0.28)`;
-    rCtx.fillRect(0, y, size, 2);
+    rCtx.fillRect(0, y, size, Math.max(1, Math.round(2 * s)));
   }
 
   // Optional delicate celadon glaze crazing lines
   if (crazing) {
     cCtx.strokeStyle = 'rgba(255,252,244,0.16)';
-    cCtx.lineWidth = 0.8;
+    cCtx.lineWidth = Math.max(0.5, 0.8 * s);
     for (let i = 0; i < 42; i++) {
       let x = rng() * size;
       let y = rng() * size;
       cCtx.beginPath();
       cCtx.moveTo(x, y);
       const steps = 4 + Math.floor(rng() * 4);
-      for (let s = 0; s < steps; s++) {
-        x += (rng() - 0.5) * 65;
-        y += (rng() - 0.5) * 58;
+      for (let st = 0; st < steps; st++) {
+        x += (rng() - 0.5) * 65 * s;
+        y += (rng() - 0.5) * 58 * s;
         cCtx.lineTo(x, y);
       }
       cCtx.stroke();
@@ -185,7 +187,7 @@ function makeCeramicTextures(maxAniso, opts) {
     for (let i = 0; i < 48; i++) {
       const bx = rng() * size;
       const by = rng() * size * 0.32;
-      const br = 8 + rng() * 26;
+      const br = (8 + rng() * 26) * s;
       const bg = cCtx.createRadialGradient(bx, by, 0, bx, by, br);
       bg.addColorStop(0, 'rgba(236,225,212,0.18)');
       bg.addColorStop(1, 'rgba(236,225,212,0.0)');
@@ -206,10 +208,12 @@ function makeCeramicTextures(maxAniso, opts) {
   }
 
   // Natural iron speckles & subtle mineral grain
-  for (let i = 0; i < speckleCount; i++) {
+  const scaledSpeckles = Math.max(120, Math.round(speckleCount * Math.min(1, s * 1.2)));
+  const rScale = 0.6 + 0.4 * s;
+  for (let i = 0; i < scaledSpeckles; i++) {
     const x = rng() * size;
     const y = rng() * size;
-    const r = 0.55 + rng() * 1.85;
+    const r = (0.55 + rng() * 1.85) * rScale;
     cCtx.fillStyle = rng() > 0.28 ? speckleColor : lightSpeckleColor;
     cCtx.beginPath();
     cCtx.arc(x, y, r, 0, Math.PI * 2);

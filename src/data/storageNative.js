@@ -14,6 +14,10 @@ import {
   getLampPreset,
   getPlantPreset,
 } from '../core/roomPresets.js';
+import {
+  UNLOCK_PROGRESS_META_KEY,
+  mergeUnlockProgress,
+} from '../core/unlocks.js';
 
 export const NATIVE_DB_NAME = 'memory-jar';
 
@@ -665,7 +669,8 @@ export function createNativeStorage(opts = {}) {
   async function exportZip() {
     const all = await list();
     const currentSettings = await settings.getAll();
-    return buildBackupZip(all, currentSettings);
+    const progress = await getMeta(UNLOCK_PROGRESS_META_KEY);
+    return buildBackupZip(all, currentSettings, progress);
   }
 
   async function importBackup(parsed, { duplicateStrategy = 'replace', applySettings = true } = {}) {
@@ -674,6 +679,9 @@ export function createNativeStorage(opts = {}) {
     }
     await ensureDb();
 
+    const hasIncomingStats = Boolean(parsed.stats && typeof parsed.stats === 'object');
+    const hasIncomingProgress = hasIncomingStats
+      || (Array.isArray(parsed.unlockedIds) && parsed.unlockedIds.length > 0);
     const writtenNewPaths = [];
     const preparedWrites = [];
     let added = 0;
@@ -702,44 +710,66 @@ export function createNativeStorage(opts = {}) {
         }
       }
 
-      if (preparedWrites.length > 0) {
+      if (preparedWrites.length > 0 || hasIncomingProgress) {
         const cleanup = await withTransaction(async () => {
-          const txExistingRes = await sqliteConn.query(`SELECT id FROM entries;`);
-          const txSeenIds = new Set((txExistingRes?.values ?? []).map((r) => r.id));
-          const allImgsRes = await sqliteConn.query(`SELECT entry_id, path FROM images;`);
-          const oldPathsByEntry = new Map();
-          for (const row of allImgsRes?.values ?? []) {
-            let bucket = oldPathsByEntry.get(row.entry_id);
-            if (!bucket) {
-              bucket = [];
-              oldPathsByEntry.set(row.entry_id, bucket);
-            }
-            bucket.push(row.path);
-          }
-
           let txAdded = 0;
           let txReplaced = 0;
           let txSkipped = skipped;
           const replacedOldPaths = [];
           const skippedNewPaths = [];
 
-          for (const prepared of preparedWrites) {
-            if (txSeenIds.has(prepared.entryId)) {
-              if (duplicateStrategy === 'skip') {
-                txSkipped += 1;
-                for (const img of prepared.images) skippedNewPaths.push(img.path);
-                continue;
+          if (preparedWrites.length > 0) {
+            const txExistingRes = await sqliteConn.query(`SELECT id FROM entries;`);
+            const txSeenIds = new Set((txExistingRes?.values ?? []).map((r) => r.id));
+            const allImgsRes = await sqliteConn.query(`SELECT entry_id, path FROM images;`);
+            const oldPathsByEntry = new Map();
+            for (const row of allImgsRes?.values ?? []) {
+              let bucket = oldPathsByEntry.get(row.entry_id);
+              if (!bucket) {
+                bucket = [];
+                oldPathsByEntry.set(row.entry_id, bucket);
               }
-              replacedOldPaths.push(...(oldPathsByEntry.get(prepared.entryId) ?? []));
-              await writeEntryInTx(prepared);
-              oldPathsByEntry.set(prepared.entryId, prepared.images.map((i) => i.path));
-              txReplaced += 1;
-            } else {
-              await writeEntryInTx(prepared);
-              oldPathsByEntry.set(prepared.entryId, prepared.images.map((i) => i.path));
-              txSeenIds.add(prepared.entryId);
-              txAdded += 1;
+              bucket.push(row.path);
             }
+
+            for (const prepared of preparedWrites) {
+              if (txSeenIds.has(prepared.entryId)) {
+                if (duplicateStrategy === 'skip') {
+                  txSkipped += 1;
+                  for (const img of prepared.images) skippedNewPaths.push(img.path);
+                  continue;
+                }
+                replacedOldPaths.push(...(oldPathsByEntry.get(prepared.entryId) ?? []));
+                await writeEntryInTx(prepared);
+                oldPathsByEntry.set(prepared.entryId, prepared.images.map((i) => i.path));
+                txReplaced += 1;
+              } else {
+                await writeEntryInTx(prepared);
+                oldPathsByEntry.set(prepared.entryId, prepared.images.map((i) => i.path));
+                txSeenIds.add(prepared.entryId);
+                txAdded += 1;
+              }
+            }
+          }
+
+          if (hasIncomingProgress) {
+            const metaRes = await sqliteConn.query(
+              `SELECT value FROM meta WHERE key = ?;`,
+              [UNLOCK_PROGRESS_META_KEY],
+            );
+            const rawVal = metaRes?.values?.[0]?.value;
+            const currentProgress = rawVal !== undefined && rawVal !== null
+              ? parseJsonOrNull(rawVal)
+              : null;
+            const merged = mergeUnlockProgress(currentProgress, {
+              stats: hasIncomingStats ? parsed.stats : undefined,
+              unlockedIds: Array.isArray(parsed.unlockedIds) ? parsed.unlockedIds : undefined,
+            });
+            await sqliteConn.run(
+              `INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?);`,
+              [UNLOCK_PROGRESS_META_KEY, JSON.stringify(merged)],
+              false,
+            );
           }
 
           return {
@@ -782,6 +812,7 @@ export function createNativeStorage(opts = {}) {
       importedCount: added + replaced,
       warnings: parsed.warnings ?? [],
       settings: parsed.settings ?? {},
+      hadStats: hasIncomingStats,
     };
   }
 

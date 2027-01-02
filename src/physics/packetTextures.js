@@ -36,7 +36,14 @@ function makeNoise(gridSize, rng) {
  * @param {number} size
  * @param {number} strength
  */
-function heightToNormalTexture(height, size, strength = 2.6) {
+function packetAniso(maxAniso) {
+  const tier = typeof document !== 'undefined' ? document.documentElement?.dataset?.tier : '';
+  if (tier === 'low') return 1;
+  const cap = Number.isFinite(maxAniso) ? maxAniso : 4;
+  return Math.max(1, Math.min(4, cap));
+}
+
+function heightToNormalTexture(height, size, strength = 2.6, maxAniso) {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -70,15 +77,17 @@ function heightToNormalTexture(height, size, strength = 2.6) {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = packetAniso(maxAniso);
   return tex;
 }
 
 /** @type {null | ReturnType<typeof buildPacketMaps>} */
 let cachedMaps = null;
 
-function buildPacketMaps() {
-  const size = 512;
+function buildPacketMaps(maxAniso) {
+  const size = 256;
+  const s = size / 512;
+  const aniso = packetAniso(maxAniso);
   const rng = mulberry32(20261225);
   const fbm = makeNoise(16, rng);
 
@@ -189,14 +198,14 @@ function buildPacketMaps() {
 
   // Subtle cotton micro-fibers drawn onto albedo
   actx.save();
-  for (let i = 0; i < 650; i++) {
+  for (let i = 0; i < 360; i++) {
     const fx = rng() * size;
     const fy = rng() * size;
-    const len = 3 + rng() * 9;
+    const len = (3 + rng() * 9) * s;
     const ang = rng() * Math.PI * 2;
     const isLight = rng() > 0.55;
     actx.strokeStyle = isLight ? 'rgba(255,250,238,0.16)' : 'rgba(138,118,92,0.11)';
-    actx.lineWidth = 0.6 + rng() * 0.5;
+    actx.lineWidth = Math.max(0.45, (0.6 + rng() * 0.5) * s);
     actx.beginPath();
     actx.moveTo(fx, fy);
     actx.quadraticCurveTo(
@@ -211,18 +220,18 @@ function buildPacketMaps() {
   // Faint absorbed handwritten ink show-through (multiplied gently so folded notes look written inside!)
   actx.globalCompositeOperation = 'multiply';
   actx.strokeStyle = 'rgba(72, 60, 48, 0.11)';
-  actx.lineWidth = 1.6;
+  actx.lineWidth = Math.max(0.8, 1.6 * s);
   actx.lineCap = 'round';
   for (let row = 0; row < 7; row++) {
-    const ry = 88 + row * 48 + (rng() - 0.5) * 4;
-    let rx = 74 + rng() * 14;
-    const endX = 415 - rng() * 95;
+    const ry = (88 + row * 48 + (rng() - 0.5) * 4) * s;
+    let rx = (74 + rng() * 14) * s;
+    const endX = (415 - rng() * 95) * s;
     actx.beginPath();
     actx.moveTo(rx, ry);
     while (rx < endX) {
-      const step = 12 + rng() * 20;
-      const wobble = (rng() - 0.5) * 7;
-      actx.quadraticCurveTo(rx + step * 0.5, ry + wobble, rx + step, ry + (rng() - 0.5) * 2.5);
+      const step = (12 + rng() * 20) * s;
+      const wobble = (rng() - 0.5) * 7 * s;
+      actx.quadraticCurveTo(rx + step * 0.5, ry + wobble, rx + step, ry + (rng() - 0.5) * 2.5 * s);
       rx += step;
     }
     actx.stroke();
@@ -230,27 +239,27 @@ function buildPacketMaps() {
 
   // Faint ruled lines peeking through the cotton rag
   actx.strokeStyle = 'rgba(128, 108, 86, 0.08)';
-  actx.lineWidth = 1;
+  actx.lineWidth = Math.max(0.6, s);
   for (let row = 0; row < 8; row++) {
-    const ry = 92 + row * 48;
+    const ry = (92 + row * 48) * s;
     actx.beginPath();
-    actx.moveTo(64, ry);
-    actx.lineTo(448, ry);
+    actx.moveTo(64 * s, ry);
+    actx.lineTo(448 * s, ry);
     actx.stroke();
   }
   actx.restore();
 
   const albedoMap = new THREE.CanvasTexture(albedoCanvas);
   albedoMap.colorSpace = THREE.SRGBColorSpace;
-  albedoMap.anisotropy = 4;
+  albedoMap.anisotropy = aniso;
 
   const roughnessMap = new THREE.CanvasTexture(roughCanvas);
-  roughnessMap.anisotropy = 4;
+  roughnessMap.anisotropy = aniso;
 
   const aoMap = new THREE.CanvasTexture(aoCanvas);
-  aoMap.anisotropy = 4;
+  aoMap.anisotropy = aniso;
 
-  const normalMap = heightToNormalTexture(height, size, 2.8);
+  const normalMap = heightToNormalTexture(height, size, 2.8, aniso);
 
   return {
     albedoMap,
@@ -269,8 +278,8 @@ function buildPacketMaps() {
 /**
  * Get the shared, lazily baked PBR texture set for folded paper packets.
  */
-export function getPacketMaps() {
-  if (!cachedMaps) cachedMaps = buildPacketMaps();
+export function getPacketMaps(maxAniso) {
+  if (!cachedMaps) cachedMaps = buildPacketMaps(maxAniso);
   return cachedMaps;
 }
 

@@ -25,6 +25,10 @@ import {
   getLampPreset,
   getPlantPreset,
 } from '../core/roomPresets.js';
+import {
+  UNLOCK_PROGRESS_META_KEY,
+  mergeUnlockProgress,
+} from '../core/unlocks.js';
 
 /**
  * Create the IndexedDB + localStorage storage implementation for web.
@@ -186,7 +190,8 @@ export function createWebStorage({ dbName = DB_NAME } = {}) {
   async function exportZip() {
     const all = await list();
     const currentSettings = await settings.getAll();
-    return buildBackupZip(all, currentSettings);
+    const progress = await getMeta(UNLOCK_PROGRESS_META_KEY);
+    return buildBackupZip(all, currentSettings, progress);
   }
 
   async function importBackup(parsed, { duplicateStrategy = 'replace', applySettings = true } = {}) {
@@ -194,7 +199,7 @@ export function createWebStorage({ dbName = DB_NAME } = {}) {
       throw new Error('Invalid parsed backup');
     }
     const db = await ensureDb();
-    const tx = db.transaction('entries', 'readwrite');
+    const tx = db.transaction(['entries', 'meta'], 'readwrite');
     const store = tx.objectStore('entries');
 
     let added = 0;
@@ -214,6 +219,20 @@ export function createWebStorage({ dbName = DB_NAME } = {}) {
         store.put(cloneEntry(entry));
         added += 1;
       }
+    }
+
+    const hasIncomingProgress = Boolean(
+      (parsed.stats && typeof parsed.stats === 'object') ||
+      (Array.isArray(parsed.unlockedIds) && parsed.unlockedIds.length > 0),
+    );
+    if (hasIncomingProgress) {
+      const metaStore = tx.objectStore('meta');
+      const existingRow = await metaStore.get(UNLOCK_PROGRESS_META_KEY);
+      const merged = mergeUnlockProgress(existingRow?.value ?? null, {
+        stats: parsed.stats ?? undefined,
+        unlockedIds: parsed.unlockedIds ?? undefined,
+      });
+      metaStore.put({ key: UNLOCK_PROGRESS_META_KEY, value: merged });
     }
     await tx.done;
 

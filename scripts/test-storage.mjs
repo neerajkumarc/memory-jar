@@ -445,6 +445,12 @@ async function runNativeSuite() {
     const savedBytes0 = new Uint8Array(await savedBefore.photos[0].blob.arrayBuffer());
     const savedBytes1 = new Uint8Array(await savedBefore.photos[1].blob.arrayBuffer());
 
+    // Seed unlockProgress before export to verify round-trip + skip-mode merge
+    await storage.setMeta('unlockProgress', {
+      stats: { writtenNotes: 6, returnedNotes: 2 },
+      unlockedIds: ['window:rainy_twilight', 'plant:sakura'],
+    });
+
     const zipBytes = await storage.export();
     const parsed = await parseAndValidateBackup(zipBytes);
     assert.equal(parsed.schemaVersion, 2);
@@ -452,17 +458,39 @@ async function runNativeSuite() {
     assert.equal(parsed.settings.windowTheme, 'cherry_blossom');
     assert.equal(parsed.settings.lampStyle, 'flower');
     assert.equal(parsed.settings.plantStyle, 'lavender');
+    assert.deepEqual(parsed.stats, { writtenNotes: 6, returnedNotes: 2 });
+    assert.deepEqual(parsed.unlockedIds, ['window:rainy_twilight', 'plant:sakura']);
 
-    // Mutate local preferences then import with applySettings
+    // Mutate local preferences + unlockProgress then import with skip (0 writes, still merges progress!)
     await storage.settings.set('memory-jar:windowTheme', 'golden_hour');
     await storage.settings.set('memory-jar:lampStyle', 'lattice');
     await storage.settings.set('memory-jar:plantStyle', 'pothos');
+    await storage.setMeta('unlockProgress', {
+      stats: { writtenNotes: 2, returnedNotes: 5 },
+      unlockedIds: ['window:rainy_twilight', 'lamp:cloche'],
+    });
 
     mock.resetStats();
     const skipRes = await storage.import(parsed, { duplicateStrategy: 'skip', applySettings: true });
     assert.equal(skipRes.skipped, 1);
     assert.equal(skipRes.added, 0);
+    assert.equal(skipRes.hadStats, true);
     assert.equal(mock.fsStats.writes, 0, 'skip strategy must not write wasted photo files');
+    assert.deepEqual(await storage.getMeta('unlockProgress'), {
+      stats: { writtenNotes: 6, returnedNotes: 5 },
+      unlockedIds: ['window:rainy_twilight', 'lamp:cloche', 'plant:sakura'],
+    });
+
+    // Older backup without stats leaves existing progress intact and reports hadStats: false
+    const oldSkipRes = await storage.import(
+      { ...parsed, stats: null, unlockedIds: null },
+      { duplicateStrategy: 'skip', applySettings: false },
+    );
+    assert.equal(oldSkipRes.hadStats, false);
+    assert.deepEqual(await storage.getMeta('unlockProgress'), {
+      stats: { writtenNotes: 6, returnedNotes: 5 },
+      unlockedIds: ['window:rainy_twilight', 'lamp:cloche', 'plant:sakura'],
+    });
     assert.equal(await storage.settings.get('memory-jar:windowTheme'), 'cherry_blossom');
     assert.equal(await storage.settings.get('memory-jar:lampStyle'), 'flower');
     assert.equal(await storage.settings.get('memory-jar:plantStyle'), 'lavender');
@@ -852,16 +880,29 @@ async function runWebSuite() {
       await s.settings.remove('memory-jar:quality');
       const qualityAfterRemove = await s.settings.get('memory-jar:quality');
 
+      await s.setMeta('unlockProgress', {
+        stats: { writtenNotes: 4, returnedNotes: 2 },
+        unlockedIds: ['window:rainy_twilight', 'plant:sakura'],
+      });
+
       const zipBytes = await s.export();
       const parsed = await parseAndValidateBackup(zipBytes);
 
-      // Overwrite settings with invalid values and ensure getAll falls back
+      // Overwrite settings & progress, then verify skip-mode atomic merge in ['entries', 'meta'] tx
       await s.settings.set('memory-jar:windowTheme', 'bad');
       await s.settings.set('memory-jar:lampStyle', 'bad');
       await s.settings.set('memory-jar:plantStyle', 'bad');
       const fallbackWebSettings = await s.settings.getAll();
 
+      await s.setMeta('unlockProgress', {
+        stats: { writtenNotes: 1, returnedNotes: 6 },
+        unlockedIds: ['window:rainy_twilight', 'lamp:cloche'],
+      });
+
       const skipRes = await s.import(parsed, { duplicateStrategy: 'skip', applySettings: true });
+      const mergedWebProgress = await s.getMeta('unlockProgress');
+      await s.import({ ...parsed, stats: null, unlockedIds: null }, { duplicateStrategy: 'skip', applySettings: false });
+      const afterOldBackupWebProgress = await s.getMeta('unlockProgress');
       const replaceRes = await s.import(parsed, { duplicateStrategy: 'replace', applySettings: true });
       const restoredWebSettings = await s.settings.getAll();
 
@@ -942,7 +983,11 @@ async function runWebSuite() {
         restoredWebSettings,
         qualityAfterRemove,
         schemaVersion: parsed.schemaVersion,
+        parsedStats: parsed.stats,
+        parsedUnlockedIds: parsed.unlockedIds,
         skipRes,
+        mergedWebProgress,
+        afterOldBackupWebProgress,
         replaceRes,
         rtMeta: {
           id: rt?.id,
@@ -1007,7 +1052,17 @@ async function runWebSuite() {
       assert.equal(res.restoredWebSettings.plantStyle, 'sakura');
       assert.equal(res.qualityAfterRemove, null);
       assert.equal(res.schemaVersion, 2);
+      assert.deepEqual(res.parsedStats, { writtenNotes: 4, returnedNotes: 2 });
+      assert.deepEqual(res.parsedUnlockedIds, ['window:rainy_twilight', 'plant:sakura']);
       assert.equal(res.skipRes.skipped, 1);
+      assert.deepEqual(res.mergedWebProgress, {
+        stats: { writtenNotes: 4, returnedNotes: 6 },
+        unlockedIds: ['window:rainy_twilight', 'lamp:cloche', 'plant:sakura'],
+      });
+      assert.deepEqual(res.afterOldBackupWebProgress, {
+        stats: { writtenNotes: 4, returnedNotes: 6 },
+        unlockedIds: ['window:rainy_twilight', 'lamp:cloche', 'plant:sakura'],
+      });
       assert.equal(res.replaceRes.replaced, 1);
       assert.deepEqual(res.rtMeta, {
         id: 'w-entry-1',

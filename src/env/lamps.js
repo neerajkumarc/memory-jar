@@ -260,8 +260,8 @@ function buildLatticeLamp(maxAniso) {
 // ============================================================================
 
 function createMushroomPleatTextures(maxAniso, pleatCount = 36) {
-  const w = 1024;
-  const h = 256;
+  const w = 512;
+  const h = 128;
 
   // Color map: warm cream-ivory linen with delicate pleat trough shading
   const col = document.createElement('canvas');
@@ -314,17 +314,17 @@ function createMushroomPleatTextures(maxAniso, pleatCount = 36) {
 
   // Delicate linen thread speckle
   const rng = mulberry32(3107);
-  for (let i = 0; i < 1800; i++) {
+  for (let i = 0; i < 900; i++) {
     const x = rng() * w;
     const y = rng() * h;
     cCtx.fillStyle = rng() > 0.5 ? 'rgba(255,250,238,0.16)' : 'rgba(170,145,112,0.10)';
-    cCtx.fillRect(x, y, 3, 1);
+    cCtx.fillRect(x, y, 2, 1);
   }
 
   // Thin warm cream-tan top & bottom fabric binding trim
   cCtx.fillStyle = 'rgba(190, 162, 124, 0.55)';
-  cCtx.fillRect(0, 0, w, 5);
-  cCtx.fillRect(0, h - 6, w, 6);
+  cCtx.fillRect(0, 0, w, 3);
+  cCtx.fillRect(0, h - 3, w, 3);
 
   const colorTex = new THREE.CanvasTexture(col);
   colorTex.colorSpace = THREE.SRGBColorSpace;
@@ -625,8 +625,8 @@ function akariRadiusAtT(t) {
 }
 
 function createAkariWashiTextures(maxAniso, spiralTurns = 12) {
-  const w = 1024;
-  const h = 512;
+  const w = 512;
+  const h = 256;
   const rng = mulberry32(4409);
 
   const col = document.createElement('canvas');
@@ -662,10 +662,10 @@ function createAkariWashiTextures(maxAniso, spiralTurns = 12) {
   eCtx.fillRect(0, 0, w, h);
 
   // Subtle paper cloudiness / handmade crinkle tonal patches
-  for (let i = 0; i < 190; i++) {
+  for (let i = 0; i < 140; i++) {
     const x = rng() * w;
     const y = rng() * h;
-    const rad = 16 + rng() * 54;
+    const rad = 8 + rng() * 27;
     const light = rng() > 0.45;
     const pg = cCtx.createRadialGradient(x, y, 0, x, y, rad);
     pg.addColorStop(0, light ? 'rgba(255,252,244,0.16)' : 'rgba(196,178,150,0.12)');
@@ -682,17 +682,17 @@ function createAkariWashiTextures(maxAniso, spiralTurns = 12) {
 
   // Organic delicate mulberry paper fibers
   cCtx.lineCap = 'round';
-  for (let i = 0; i < 650; i++) {
+  for (let i = 0; i < 360; i++) {
     const x = rng() * w;
     const y = rng() * h;
-    const len = 8 + rng() * 28;
+    const len = 4 + rng() * 14;
     const ang = rng() * Math.PI * 2;
     const cpx = x + Math.cos(ang + 0.5) * len * 0.5;
     const cpy = y + Math.sin(ang + 0.5) * len * 0.5;
     const ex = x + Math.cos(ang) * len;
     const ey = y + Math.sin(ang) * len;
     cCtx.strokeStyle = rng() > 0.35 ? 'rgba(205, 190, 166, 0.22)' : 'rgba(255, 253, 246, 0.30)';
-    cCtx.lineWidth = 0.6 + rng() * 1.1;
+    cCtx.lineWidth = 0.4 + rng() * 0.6;
     cCtx.beginPath();
     cCtx.moveTo(x, y);
     cCtx.quadraticCurveTo(cpx, cpy, ex, ey);
@@ -702,9 +702,9 @@ function createAkariWashiTextures(maxAniso, spiralTurns = 12) {
   // Delicate dark shadow backing under the horizontal bamboo spiral lines
   const rowStep = h / spiralTurns;
   cCtx.strokeStyle = 'rgba(72, 58, 44, 0.28)';
-  cCtx.lineWidth = 2.6;
+  cCtx.lineWidth = 1.4;
   eCtx.strokeStyle = 'rgba(74, 46, 20, 0.68)';
-  eCtx.lineWidth = 4.2;
+  eCtx.lineWidth = 2.2;
   for (let i = 0; i < spiralTurns; i++) {
     const y0 = i * rowStep + rowStep * 0.5;
     const y1 = y0 + rowStep;
@@ -913,7 +913,7 @@ function buildAkariLamp(maxAniso) {
 // ============================================================================
 
 function createWalnutTurnedTexture(maxAniso) {
-  const size = 512;
+  const size = 256;
   const rng = mulberry32(7331);
   const c = document.createElement('canvas');
   c.width = size;
@@ -928,16 +928,16 @@ function createWalnutTurnedTexture(maxAniso) {
   for (let i = 0; i < 65; i++) {
     const r = (i / 65) * size * 0.54;
     ctx.strokeStyle = i % 3 === 0 ? 'rgba(48, 30, 18, 0.24)' : 'rgba(148, 108, 72, 0.16)';
-    ctx.lineWidth = 1.4 + rng() * 3.0;
+    ctx.lineWidth = 0.7 + rng() * 1.5;
     ctx.beginPath();
-    ctx.ellipse(cx + (rng() - 0.5) * 8, cy + (rng() - 0.5) * 8, r, r * (0.94 + rng() * 0.06), 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + (rng() - 0.5) * 4, cy + (rng() - 0.5) * 4, r, r * (0.94 + rng() * 0.06), 0, 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 160; i++) {
     const y = rng() * size;
     ctx.fillStyle = rng() > 0.5 ? 'rgba(42, 26, 16, 0.12)' : 'rgba(155, 114, 78, 0.10)';
-    ctx.fillRect(0, y, size, 1 + rng() * 2);
+    ctx.fillRect(0, y, size, 1 + rng());
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -1172,6 +1172,7 @@ function buildClocheLamp(maxAniso) {
   let twinkleTime = 0;
   const tmpColor = new THREE.Color();
 
+  let lastStaticFlicker = -1;
   return {
     id: 'cloche',
     group,
@@ -1188,8 +1189,14 @@ function buildClocheLamp(maxAniso) {
       bulbInst.visible = lampOn;
       haloInst.visible = lampOn;
       innerGlow.visible = lampOn;
-      if (!lampOn) return;
+      if (!lampOn) {
+        lastStaticFlicker = 0;
+        return;
+      }
 
+      if (reducedMotion && Math.abs(flicker - lastStaticFlicker) < 0.001) {
+        return;
+      }
       if (!reducedMotion && dt) {
         twinkleTime += dt;
       }
@@ -1210,6 +1217,7 @@ function buildClocheLamp(maxAniso) {
       }
       if (bulbInst.instanceColor) bulbInst.instanceColor.needsUpdate = true;
       if (haloInst.instanceColor) haloInst.instanceColor.needsUpdate = true;
+      lastStaticFlicker = reducedMotion ? flicker : -1;
     },
     dispose() {
       res.disposeAll(group);
@@ -1246,8 +1254,8 @@ function createSageCeramicTex(maxAniso) {
 }
 
 function createBlossomShadeTextures(maxAniso) {
-  const w = 512;
-  const h = 256;
+  const w = 256;
+  const h = 128;
 
   // Color map: creamy ivory transitioning to soft blush-rose at scalloped ruffled petal tips
   const col = document.createElement('canvas');
@@ -1265,17 +1273,17 @@ function createBlossomShadeTextures(maxAniso) {
   // Subtle translucent petal ribs (6 lobes)
   for (let i = 0; i < 6; i++) {
     const cx = ((i + 0.5) / 6) * w;
-    const g = cCtx.createLinearGradient(cx - 20, 0, cx + 20, 0);
+    const g = cCtx.createLinearGradient(cx - 10, 0, cx + 10, 0);
     g.addColorStop(0, 'rgba(195,148,136,0.0)');
     g.addColorStop(0.5, 'rgba(255,250,246,0.34)');
     g.addColorStop(1, 'rgba(195,148,136,0.0)');
     cCtx.fillStyle = g;
-    cCtx.fillRect(cx - 20, 0, 40, h);
+    cCtx.fillRect(cx - 10, 0, 20, h);
 
     // Subtle groove between petals
     const vx = (i / 6) * w;
     cCtx.fillStyle = 'rgba(182, 134, 122, 0.22)';
-    cCtx.fillRect(vx - 1.5, 0, 3, h);
+    cCtx.fillRect(vx - 0.75, 0, 1.5, h);
   }
 
   // Emissive map: glowing peach-ivory heart radiating through blush tips

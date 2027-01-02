@@ -7,6 +7,7 @@ import {
   getLampPreset,
   getPlantPreset,
 } from '../core/roomPresets.js';
+import { normalizeStats, normalizeUnlockProgress } from '../core/unlocks.js';
 
 export const SCHEMA_VERSION = 2;
 export const ANCHOR = 'center';
@@ -355,9 +356,10 @@ function sanitizeSettings(raw) {
  * Build a versioned v2 `.zip` backup containing `data.json` and `images/*`.
  * @param {import('../core/contracts.js').Entry[]} entries
  * @param {Record<string, any>} [settings]
+ * @param {{ stats?: any, unlockedIds?: string[] } | null} [progress]
  * @returns {Promise<Uint8Array>}
  */
-export async function buildBackupZip(entries, settings = {}) {
+export async function buildBackupZip(entries, settings = {}, progress = null) {
   if (!Array.isArray(entries)) {
     throw new Error('Entries must be an array');
   }
@@ -412,6 +414,7 @@ export async function buildBackupZip(entries, settings = {}) {
     });
   }
 
+  /** @type {Record<string, any>} */
   const manifest = {
     schemaVersion: SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
@@ -421,6 +424,11 @@ export async function buildBackupZip(entries, settings = {}) {
     settings: sanitizeSettings(settings),
     entries: serializedEntries,
   };
+  if (progress && typeof progress === 'object' && !Array.isArray(progress)) {
+    const normalizedProgress = normalizeUnlockProgress(progress);
+    manifest.stats = normalizedProgress.stats;
+    manifest.unlockedIds = normalizedProgress.unlockedIds;
+  }
 
   files['data.json'] = strToU8(JSON.stringify(manifest, null, 2));
   return zipSync(files, { level: 6 });
@@ -541,6 +549,13 @@ function validateManifest(manifest, zipFiles) {
     });
   }
 
+  const stats = manifest.stats && typeof manifest.stats === 'object' && !Array.isArray(manifest.stats)
+    ? normalizeStats(manifest.stats)
+    : null;
+  const unlockedIds = Array.isArray(manifest.unlockedIds)
+    ? [...new Set(manifest.unlockedIds.filter((id) => typeof id === 'string' && id.trim()).map((id) => id.trim()))]
+    : null;
+
   return {
     schemaVersion: version,
     exportedAt: typeof manifest.exportedAt === 'string' ? manifest.exportedAt : null,
@@ -548,6 +563,8 @@ function validateManifest(manifest, zipFiles) {
     coordinateSpace: typeof manifest.coordinateSpace === 'string' ? manifest.coordinateSpace : COORDINATE_SPACE,
     pageAspect: typeof manifest.pageAspect === 'number' ? manifest.pageAspect : PAGE_ASPECT,
     settings: sanitizeSettings(manifest.settings),
+    stats,
+    unlockedIds,
     entries,
     warnings,
   };

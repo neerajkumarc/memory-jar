@@ -76,107 +76,44 @@ const WarmGradeVignetteShader = {
 };
 
 /**
- * Create the EffectComposer pipeline:
- * - Multisampled WebGLRenderTarget (WebGL2 MSAA) OR SMAAPass fallback
- * - RenderPass
- * - Subtle GTAOPass (skipped on 'low'/'med')
- * - Gentle BokehPass (off by default if causing glass halos; toggleable in ?debug)
- * - Weak high-threshold UnrealBloomPass (lantern core & glints only)
- * - OutputPass (tone mapping + sRGB)
- * - Subtle warm grade & light vignette
+ * Create the EffectComposer pipeline (lazily allocated when starting on 'low' tier
+ * so older/low-memory devices never allocate HalfFloatType RT, bloom mips, or SMAA).
  *
  * @param {THREE.WebGLRenderer} renderer
  * @param {THREE.Scene} scene
  * @param {THREE.PerspectiveCamera} camera
+ * @param {{ initialQuality?: 'low'|'med'|'high' } | 'low'|'med'|'high'} [opts]
  */
-export function createPostProcessing(renderer, scene, camera) {
-  const width = Math.max(1, window.innerWidth);
-  const height = Math.max(1, window.innerHeight);
-  const dpr = renderer.getPixelRatio();
+export function createPostProcessing(renderer, scene, camera, opts = {}) {
+  const startQuality = typeof opts === 'string' ? opts : (opts?.initialQuality || 'high');
+  let currentQuality = startQuality;
+  let elapsed = 0;
 
-  // Zero-MSAA offscreen target + SMAAPass cuts GPU memory bandwidth by ~65-75% (dramatically cooler!)
-  const rt = new THREE.WebGLRenderTarget(
-    Math.floor(width * dpr),
-    Math.floor(height * dpr),
-    {
-      type: THREE.HalfFloatType,
-      samples: 0,
-    },
-  );
+  // Lightweight stubs exposed before the composer is allocated (e.g. ?debug&tier=low)
+  let rt = null;
+  let composer = null;
+  let gtaoPass = { enabled: false, setSize() {}, dispose() {} };
+  let bokehPass = { enabled: false, dispose() {} };
+  let bloomPass = { enabled: false, strength: 0.022, threshold: 3.4, dispose() {} };
+  let outputPass = null;
+  let gradePass = { enabled: true, uniforms: { uTime: { value: 0 }, uVignette: { value: 0.115 } }, dispose() {} };
+  let smaaPass = null;
 
-  const composer = new EffectComposer(renderer, rt);
-  composer.setPixelRatio(dpr);
-  composer.setSize(width, height);
+  const api = {
+    composer,
+    gtaoPass,
+    bokehPass,
+    bloomPass,
+    gradePass,
+    setQuality,
+    getQuality: () => currentQuality,
+    resize,
+    render,
+    dispose,
+  };
 
-  const renderPass = new RenderPass(scene, camera);
-  composer.addPass(renderPass);
-
-  const isDebug = typeof window !== 'undefined'
-    && new URLSearchParams(window.location.search).has('debug');
-
-  // Subtle AO & Bokeh: only allocate full-res passes in ?debug mode (they start disabled)
-  const gtaoPass = isDebug ? new GTAOPass(scene, camera, width, height) : { enabled: false, setSize() {}, dispose() {} };
-  if (isDebug) {
-    gtaoPass.output = GTAOPass.OUTPUT.Default;
-    gtaoPass.blendIntensity = 0.28;
-    gtaoPass.updateGtaoMaterial({
-      radius: 0.22,
-      distanceExponent: 1.8,
-      thickness: 0.4,
-      scale: 1.0,
-      samples: 10,
-    });
-    gtaoPass.enabled = false;
-    composer.addPass(gtaoPass);
-  }
-
-  const bokehPass = isDebug
-    ? new BokehPass(scene, camera, { focus: 4.5, aperture: 0.00025, maxblur: 0.004 })
-    : { enabled: false, dispose() {} };
-  if (isDebug) {
-    bokehPass.enabled = false;
-    composer.addPass(bokehPass);
-  }
-
-  // Ultra-restrained high-threshold bloom: zero rim sparkle pinpoints on the brushed silver lid.
-  // Round bloom base resolution to even dimensions and guard high-pass input against HalfFloat NaN/Inf
-  // (a single NaN in the 5-mip separable blur otherwise wipes the entire canvas to [0,0,0,0]).
-  const bloomW = Math.max(32, Math.floor(width * 0.43) & ~1);
-  const bloomH = Math.max(32, Math.floor(height * 0.43) & ~1);
-  const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(bloomW, bloomH),
-    0.022,
-    0.20,
-    3.4,
-  );
-  const hpMat = bloomPass.materialHighPassFilter;
-  if (hpMat && typeof hpMat.fragmentShader === 'string') {
-    hpMat.fragmentShader = hpMat.fragmentShader.replace(
-      'vec4 texel = texture2D( tDiffuse, vUv );',
-      `vec4 texel = texture2D( tDiffuse, vUv );
-      texel.r = ( texel.r >= 0.0 && texel.r <= 65000.0 ) ? min( texel.r, 12.0 ) : 0.0;
-      texel.g = ( texel.g >= 0.0 && texel.g <= 65000.0 ) ? min( texel.g, 12.0 ) : 0.0;
-      texel.b = ( texel.b >= 0.0 && texel.b <= 65000.0 ) ? min( texel.b, 12.0 ) : 0.0;
-      texel.a = 1.0;`,
-    );
-    hpMat.needsUpdate = true;
-  }
-  composer.addPass(bloomPass);
-
-  const outputPass = new OutputPass();
-  composer.addPass(outputPass);
-
-  const gradePass = new ShaderPass(WarmGradeVignetteShader);
-  composer.addPass(gradePass);
-
-  // Lightweight SMAAPass enabled on high tier for cleaner anti-aliased edges
-  const smaaPass = new SMAAPass();
-  smaaPass.enabled = true;
-  composer.addPass(smaaPass);
-
-  let currentQuality = 'high';
-  function setQuality(level) {
-    currentQuality = level;
+  function applyPassFlags(level) {
+    if (!composer) return;
     if (level === 'low') {
       gtaoPass.enabled = false;
       bokehPass.enabled = false;
@@ -196,22 +133,132 @@ export function createPostProcessing(renderer, scene, camera) {
     }
   }
 
-  function resize(w = window.innerWidth, h = window.innerHeight) {
-    const sw = Math.max(1, w);
-    const sh = Math.max(1, h);
-    composer.setPixelRatio(renderer.getPixelRatio());
-    composer.setSize(sw, sh);
-    gtaoPass.setSize?.(sw, sh);
-    const bw = Math.max(32, Math.floor(sw * 0.43) & ~1);
-    const bh = Math.max(32, Math.floor(sh * 0.43) & ~1);
-    bloomPass.resolution.set(bw, bh);
-    bloomPass.setSize(bw, bh);
-    if (smaaPass.enabled) smaaPass.setSize(sw, sh);
+  function ensurePipeline() {
+    if (composer) return;
+    const width = Math.max(1, window.innerWidth);
+    const height = Math.max(1, window.innerHeight);
+    const dpr = renderer.getPixelRatio();
+
+    // Zero-MSAA offscreen target + SMAAPass cuts GPU memory bandwidth by ~65-75%
+    rt = new THREE.WebGLRenderTarget(
+      Math.floor(width * dpr),
+      Math.floor(height * dpr),
+      {
+        type: THREE.HalfFloatType,
+        samples: 0,
+      },
+    );
+
+    composer = new EffectComposer(renderer, rt);
+    composer.setPixelRatio(dpr);
+    composer.setSize(width, height);
+
+    const renderPass = new RenderPass(scene, camera);
+    composer.addPass(renderPass);
+
+    const isDebug = typeof window !== 'undefined'
+      && new URLSearchParams(window.location.search).has('debug');
+
+    // Subtle AO & Bokeh: only allocate full-res passes in ?debug mode (they start disabled)
+    if (isDebug) {
+      gtaoPass = new GTAOPass(scene, camera, width, height);
+      gtaoPass.output = GTAOPass.OUTPUT.Default;
+      gtaoPass.blendIntensity = 0.28;
+      gtaoPass.updateGtaoMaterial({
+        radius: 0.22,
+        distanceExponent: 1.8,
+        thickness: 0.4,
+        scale: 1.0,
+        samples: 10,
+      });
+      gtaoPass.enabled = false;
+      composer.addPass(gtaoPass);
+
+      bokehPass = new BokehPass(scene, camera, { focus: 4.5, aperture: 0.00025, maxblur: 0.004 });
+      bokehPass.enabled = false;
+      composer.addPass(bokehPass);
+    }
+
+    // Ultra-restrained high-threshold quarter-res bloom (0.25x base).
+    // Round to even dimensions and guard high-pass input against HalfFloat NaN/Inf.
+    const bloomW = Math.max(32, Math.floor(width * 0.25) & ~1);
+    const bloomH = Math.max(32, Math.floor(height * 0.25) & ~1);
+    const prevBloomStrength = bloomPass.strength;
+    const prevBloomThreshold = bloomPass.threshold;
+    bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(bloomW, bloomH),
+      prevBloomStrength,
+      0.20,
+      prevBloomThreshold,
+    );
+    const hpMat = bloomPass.materialHighPassFilter;
+    if (hpMat && typeof hpMat.fragmentShader === 'string') {
+      hpMat.fragmentShader = hpMat.fragmentShader.replace(
+        'vec4 texel = texture2D( tDiffuse, vUv );',
+        `vec4 texel = texture2D( tDiffuse, vUv );
+      texel.r = ( texel.r >= 0.0 && texel.r <= 65000.0 ) ? min( texel.r, 12.0 ) : 0.0;
+      texel.g = ( texel.g >= 0.0 && texel.g <= 65000.0 ) ? min( texel.g, 12.0 ) : 0.0;
+      texel.b = ( texel.b >= 0.0 && texel.b <= 65000.0 ) ? min( texel.b, 12.0 ) : 0.0;
+      texel.a = 1.0;`,
+      );
+      hpMat.needsUpdate = true;
+    }
+    composer.addPass(bloomPass);
+
+    outputPass = new OutputPass();
+    composer.addPass(outputPass);
+
+    const prevVignette = gradePass.uniforms?.uVignette?.value ?? 0.115;
+    gradePass = new ShaderPass(WarmGradeVignetteShader);
+    gradePass.uniforms.uVignette.value = prevVignette;
+    gradePass.uniforms.uTime.value = elapsed;
+    composer.addPass(gradePass);
+
+    // Lightweight SMAAPass enabled on high tier for cleaner anti-aliased edges
+    smaaPass = new SMAAPass();
+    composer.addPass(smaaPass);
+
+    api.composer = composer;
+    api.gtaoPass = gtaoPass;
+    api.bokehPass = bokehPass;
+    api.bloomPass = bloomPass;
+    api.gradePass = gradePass;
+
+    applyPassFlags(currentQuality);
+    resize(width, height);
   }
 
-  let elapsed = 0;
+  if (startQuality !== 'low') {
+    ensurePipeline();
+  }
+
+  function setQuality(level) {
+    currentQuality = level;
+    if (level !== 'low') ensurePipeline();
+    applyPassFlags(level);
+  }
+
+  function resize(w = window.innerWidth, h = window.innerHeight) {
+    if (!composer) return;
+    const sw = Math.max(1, w);
+    const sh = Math.max(1, h);
+    const dpr = renderer.getPixelRatio();
+    if (composer._pixelRatio !== dpr) {
+      composer._width = sw;
+      composer._height = sh;
+      composer.setPixelRatio(dpr);
+    } else {
+      composer.setSize(sw, sh);
+    }
+    gtaoPass.setSize?.(sw, sh);
+    const bw = Math.max(32, Math.floor(sw * 0.25) & ~1);
+    const bh = Math.max(32, Math.floor(sh * 0.25) & ~1);
+    bloomPass.resolution.set(bw, bh);
+    bloomPass.setSize(bw, bh);
+  }
+
   function render(dt = 0) {
-    if (currentQuality === 'low') {
+    if (currentQuality === 'low' || !composer) {
       // Skip EffectComposer completely on low tier (CSS vignette + glass lookalike substitute)
       renderer.render(scene, camera);
       return;
@@ -228,22 +275,11 @@ export function createPostProcessing(renderer, scene, camera) {
     bokehPass.dispose?.();
     bloomPass.dispose?.();
     gradePass.dispose?.();
-    outputPass.dispose?.();
-    smaaPass.dispose?.();
-    rt.dispose();
-    composer.dispose?.();
+    outputPass?.dispose?.();
+    smaaPass?.dispose?.();
+    rt?.dispose?.();
+    composer?.dispose?.();
   }
 
-  return {
-    composer,
-    gtaoPass,
-    bokehPass,
-    bloomPass,
-    gradePass,
-    setQuality,
-    getQuality: () => currentQuality,
-    resize,
-    render,
-    dispose,
-  };
+  return api;
 }

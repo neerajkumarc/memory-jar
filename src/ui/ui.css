@@ -1434,7 +1434,7 @@ html[data-tier="low"] .mj-calendar {
   line-height: 1;
 }
 
-.mj-btn-kb-dismiss {
+.mj-actions-bar .mj-btn.mj-btn-kb-dismiss {
   display: none;
 }
 
@@ -1695,7 +1695,7 @@ html[data-tier="low"] .mj-calendar {
     padding-bottom: 8px;
   }
 
-  .mj-overlay.is-keyboard-open .mj-btn-kb-dismiss {
+  .mj-overlay.is-keyboard-open .mj-actions-bar .mj-btn-kb-dismiss {
     display: inline-flex;
   }
 
